@@ -1,0 +1,168 @@
+# Production Docker Compose for NexaAI Workspace
+# Usage: docker-compose -f infra/docker/docker-compose.prod.yml up --build -d
+# Requires: .env file in project root with all production values
+
+services:
+  # Reverse Proxy with Traefik (HTTPS with Let's Encrypt)
+  proxy:
+    image: traefik:v3.7
+    container_name: nexaai-proxy-prod
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik-certificates:/certificates
+    command:
+      - --providers.docker
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.http.address=:80
+      - --entrypoints.http.http.redirections.entrypoint.to=https
+      - --entrypoints.http.http.redirections.entrypoint.scheme=https
+      - --entrypoints.https.address=:443
+      - --certificatesresolvers.le.acme.storage=/certificates/acme.json
+      - --certificatesresolvers.le.acme.tlschallenge=true
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:-admin@example.com}
+      - --accesslog
+      - --log
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # PostgreSQL with pgvector
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: nexaai-db-prod
+    restart: always
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-nexaai}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Variable not set}
+      - POSTGRES_DB=${POSTGRES_DB:-nexaai}
+    volumes:
+      - nexaai-db-data-prod:/var/lib/postgresql/data
+      - ./init-scripts:/docker-entrypoint-initdb.d:ro
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexaai} -d ${POSTGRES_DB:-nexaai}"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # Redis for caching and sessions
+  redis:
+    image: redis:7-alpine
+    container_name: nexaai-redis-prod
+    restart: always
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - nexaai-redis-data-prod:/data
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Backend API (Production)
+  backend:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.backend
+      target: production
+    container_name: nexaai-backend-prod
+    restart: always
+    environment:
+      - FASTAPI_ENV=production
+      - PROJECT_NAME=${PROJECT_NAME:-NexaAI Workspace}
+      - SECRET_KEY=${SECRET_KEY:?Variable not set}
+      - FIRST_SUPERUSER=${FIRST_SUPERUSER:?Variable not set}
+      - FIRST_SUPERUSER_PASSWORD=${FIRST_SUPERUSER_PASSWORD:?Variable not set}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-nexaai}:${POSTGRES_PASSWORD:?Variable not set}@db:5432/${POSTGRES_DB:-nexaai}
+      - REDIS_URL=redis://redis:6379/0
+      - SMTP_HOST=${SMTP_HOST:?Variable not set}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_TLS=${SMTP_TLS:-true}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - EMAILS_FROM_EMAIL=${EMAILS_FROM_EMAIL:?Variable not set}
+      - FRONTEND_HOST=https://${DOMAIN:?Variable not set}
+      - CORS_ORIGINS=${CORS_ORIGINS:-[\"https://${DOMAIN:?Variable not set}\"]}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - LLM_MODEL=${LLM_MODEL:-gemma3}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - LOG_LEVEL=INFO
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - nexaai-network
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.backend-https.rule=Host(`${DOMAIN:?Variable not set}`)
+      - traefik.http.routers.backend-https.entrypoints=https
+      - traefik.http.routers.backend-https.tls=true
+      - traefik.http.routers.backend-https.tls.certresolver=le
+      - traefik.http.services.backend.loadbalancer.server.port=8000
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '1'
+          memory: 1G
+
+  # Frontend (Production - served by Nginx)
+  frontend:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.frontend
+      target: production
+    container_name: nexaai-frontend-prod
+    restart: always
+    environment:
+      - VITE_API_URL=https://${DOMAIN:?Variable not set}
+      - VITE_WS_URL=wss://${DOMAIN:?Variable not set}
+      - NODE_ENV=production
+    depends_on:
+      - backend
+    networks:
+      - nexaai-network
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.frontend-https.rule=Host(`${DOMAIN:?Variable not set}`)
+      - traefik.http.routers.frontend-https.entrypoints=https
+      - traefik.http.routers.frontend-https.tls=true
+      - traefik.http.routers.frontend-https.tls.certresolver=le
+      - traefik.http.services.frontend.loadbalancer.server.port=80
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+
+networks:
+  nexaai-network:
+    driver: bridge
+    name: nexaai-network-prod
+
+volumes:
+  nexaai-db-data-prod:
+    name: nexaai-db-data-prod
+  nexaai-redis-data-prod:
+    name: nexaai-redis-data-prod
+  traefik-certificates:
+    name: nexaai-traefik-certificates

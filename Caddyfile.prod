@@ -1,0 +1,181 @@
+# ==============================================================================
+# Production Caddyfile for NexaAI Workspace
+# ==============================================================================
+# Automatic HTTPS via Let's Encrypt
+# Security headers, rate limiting, and reverse proxy configuration
+# ==============================================================================
+
+{
+    # Global options
+    admin off  # Disable admin API in production
+    http_port 80
+    https_port 443
+    
+    # Default security headers for all sites
+    header {
+        # HSTS
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        
+        # Prevent clickjacking
+        X-Frame-Options "DENY"
+        
+        # Prevent MIME sniffing
+        X-Content-Type-Options "nosniff"
+        
+        # Referrer policy
+        Referrer-Policy "strict-origin-when-cross-origin"
+        
+        # Permissions policy
+        Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+        
+        # Cross-origin policies
+        Cross-Origin-Opener-Policy "same-origin"
+        Cross-Origin-Resource-Policy "same-origin"
+        Cross-Origin-Embedder-Policy "require-corp"
+        
+        # Remove server header
+        -Server
+    }
+    
+    # TLS configuration
+    tls {
+        # Use strong ciphers only
+        ciphers TLS_AES_256_GCM_SHA384 TLS_CHACHA20_POLY1305_SHA256 TLS_AES_128_GCM_SHA256
+        curves x25519 secp256r1 secp384r1
+        
+        # OCSP stapling
+        ocsp_stapling
+        
+        # Session resumption
+        session_tickets
+    }
+}
+
+# ============================================================
+# Frontend (React SPA)
+# ============================================================
+https://{DOMAIN} {
+    # Root directory for static files
+    root * /usr/share/nginx/html
+    
+    # Enable compression
+    encode zstd gzip
+    
+    # Security headers specific to frontend
+    header {
+        # CSP for frontend (allows inline styles for Tailwind, nonce for scripts)
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{nonce}' 'strict-dynamic' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: blob:; connect-src 'self' wss: https://api.nexai.workspace; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests;"
+        
+        # Cache static assets
+        Cache-Control "public, max-age=31536000, immutable" {
+            path /assets/*
+            path /static/*
+        }
+        
+        # No cache for HTML
+        Cache-Control "no-cache, no-store, must-revalidate" {
+            path /
+            path /index.html
+        }
+    }
+    
+    # SPA routing - serve index.html for all non-asset routes
+    try_files {path} /index.html
+    
+    # File server for static assets
+    file_server {
+        browse off
+    }
+    
+    # Proxy API requests to backend
+    handle_path /api/* {
+        reverse_proxy backend:8000 {
+            header_up X-Forwarded-Proto "https"
+            header_up X-Forwarded-Host {host}
+            header_up X-Real-IP {remote}
+            header_up X-Forwarded-For {remote}
+        }
+    }
+    
+    # Proxy WebSocket connections
+    handle_path /ws/* {
+        reverse_proxy backend:8000 {
+            header_up X-Forwarded-Proto "https"
+            header_up X-Forwarded-Host {host}
+        }
+    }
+    
+    # Proxy Mailpit (development only - remove in production)
+    # handle_path /mailpit/* {
+    #     reverse_proxy mailpit:8025
+    # }
+    
+    # Health check endpoint (no auth)
+    handle /health* {
+        reverse_proxy backend:8000
+    }
+}
+
+# ============================================================
+# API Subdomain (Alternative configuration)
+# ============================================================
+https://api.{DOMAIN} {
+    reverse_proxy backend:8000 {
+        header_up X-Forwarded-Proto "https"
+        header_up X-Forwarded-Host {host}
+        header_up X-Real-IP {remote}
+        header_up X-Forwarded-For {remote}
+    }
+    
+    # Additional API-specific headers
+    header {
+        # Stricter CSP for API
+        Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        
+        # Rate limit headers passed through
+        Access-Control-Expose-Headers "X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-CSRF-Token"
+    }
+}
+
+# ============================================================
+# Monitoring Subdomain (Internal access only)
+# ============================================================
+https://monitoring.{DOMAIN} {
+    # Basic auth for monitoring (configure via Caddy auth portals or upstream)
+    basicauth {
+        {GRAFANA_USER} {GRAFANA_PASSWORD_HASH}
+    }
+    
+    handle_path /grafana/* {
+        reverse_proxy grafana:3000
+    }
+    
+    handle_path /prometheus/* {
+        reverse_proxy prometheus:9090
+    }
+    
+    handle_path /alertmanager/* {
+        reverse_proxy alertmanager:9093
+    }
+}
+
+# ============================================================
+# HTTP to HTTPS Redirect (Automatic with Caddy)
+# ============================================================
+# Caddy automatically redirects HTTP to HTTPS when TLS is configured
+# No additional configuration needed
+
+# ============================================================
+# Rate Limiting (Optional - can be done at application layer)
+# ============================================================
+# rate_limit {
+#     zone api_limit 10m
+#     key {remote}
+#     events 100
+#     window 1m
+# }
+# 
+# handle /api/* {
+#     rate_limit api_limit
+#     reverse_proxy backend:8000
+# }

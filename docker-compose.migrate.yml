@@ -1,0 +1,147 @@
+# ==============================================================================
+# Migration-only Docker Compose for NexaAI Workspace
+# ==============================================================================
+# Usage: docker-compose -f docker-compose.migrate.yml run --rm migrate
+# Runs database migrations and creates initial data
+# ==============================================================================
+
+services:
+  # Migration Runner
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: production
+    container_name: nexaai-migrate
+    command: >
+      sh -c "
+        echo 'Waiting for database...' &&
+        until pg_isready -h db -p 5432 -U ${POSTGRES_USER:-nexaai} -d ${POSTGRES_DB:-nexaai}; do
+          sleep 2
+        done &&
+        echo 'Running migrations...' &&
+        alembic upgrade head &&
+        echo 'Creating initial data...' &&
+        python -m app.initial_data &&
+        echo 'Migration complete!'
+      "
+    environment:
+      - FASTAPI_ENV=production
+      - PROJECT_NAME=${PROJECT_NAME:-NexaAI Workspace}
+      - SECRET_KEY=${SECRET_KEY:?Variable not set}
+      - FIRST_SUPERUSER=${FIRST_SUPERUSER:?Variable not set}
+      - FIRST_SUPERUSER_PASSWORD=${FIRST_SUPERUSER_PASSWORD:?Variable not set}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-nexaai}:${POSTGRES_PASSWORD:?Variable not set}@db:5432/${POSTGRES_DB:-nexaai}
+      - REDIS_URL=redis://redis:6379/0
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:?Variable not set}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:?Variable not set}
+      - MINIO_BUCKET=${MINIO_BUCKET:-nexaai}
+      - MINIO_SECURE=false
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - LLM_MODEL=${LLM_MODEL:-gemma3}
+      - PYTHONPATH=/app
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - nexaai-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+  # PostgreSQL with pgvector
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: nexaai-db-migrate
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-nexaai}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Variable not set}
+      - POSTGRES_DB=${POSTGRES_DB:-nexaai}
+    volumes:
+      - nexaai-db-data-migrate:/var/lib/postgresql/data
+      - ./init-scripts:/docker-entrypoint-initdb.d:ro
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexaai} -d ${POSTGRES_DB:-nexaai}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  # Redis for Celery broker
+  redis:
+    image: redis:7-alpine
+    container_name: nexaai-redis-migrate
+    command: redis-server --appendonly yes
+    volumes:
+      - nexaai-redis-data-migrate:/data
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+
+  # MinIO for S3-compatible object storage
+  minio:
+    image: minio/minio:latest
+    container_name: nexaai-minio-migrate
+    command: server /data --console-address ":9001"
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:?Variable not set}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:?Variable not set}
+    volumes:
+      - nexaai-minio-data-migrate:/data
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+networks:
+  nexaai-network:
+    driver: bridge
+    name: nexaai-network-migrate
+
+volumes:
+  nexaai-db-data-migrate:
+    name: nexaai-db-data-migrate
+  nexaai-redis-data-migrate:
+    name: nexaai-redis-data-migrate
+  nexaai-minio-data-migrate:
+    name: nexaai-minio-data-migrate

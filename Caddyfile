@@ -1,0 +1,153 @@
+# ==============================================================================
+# Caddy Configuration for NexaAI Workspace (Development)
+# ==============================================================================
+# Provides local HTTPS with self-signed certificates
+# Routes: API -> Backend, Frontend -> React App, WebSocket -> Backend
+# ==============================================================================
+
+{
+    # Global options
+    admin off
+    auto_https off
+    local_certs
+}
+
+# -----------------------------------------------------------------------------
+# Main Domain - Routes to Frontend (SPA) and API
+# -----------------------------------------------------------------------------
+https://localhost {
+    # TLS with local certificates
+    tls internal
+
+    # Security headers
+    header {
+        # HSTS (uncomment for production-like behavior)
+        # Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Frame-Options "SAMEORIGIN"
+        X-Content-Type-Options "nosniff"
+        X-XSS-Protection "1; mode=block"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Content-Security-Policy "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: https: wss:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https: wss:;"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+    }
+
+    # Rate limiting
+    rate_limit {
+        zone api_limit 10r/s
+        key {remote_host}
+    }
+
+    # API Routes - Proxy to Backend
+    handle_path /api/* {
+        reverse_proxy backend:8000 {
+            # Health checks
+            health_uri /api/v1/utils/health-check/
+            health_interval 10s
+            health_timeout 5s
+            # Headers
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+        }
+    }
+
+    # Health check endpoints (no rate limit)
+    handle_path /health/* {
+        reverse_proxy backend:8000 {
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-Host {host}
+        }
+    }
+
+    # WebSocket / SSE Routes - Proxy to Backend
+    handle_path /ws/* {
+        reverse_proxy backend:8000 {
+            header_up Connection {http.request.header.Connection}
+            header_up Upgrade {http.request.header.Upgrade}
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-Host {host}
+            header_up X-Real-IP {remote_host}
+        }
+    }
+
+    handle_path /sse/* {
+        reverse_proxy backend:8000 {
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-Host {host}
+        }
+    }
+
+    # Frontend (SPA) - Serve React app
+    handle {
+        reverse_proxy frontend:3000 {
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-Host {host}
+            header_up X-Real-IP {remote_host}
+        }
+    }
+
+    # Logging
+    log {
+        output stdout
+        format json
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Mailpit - Email testing UI
+# -----------------------------------------------------------------------------
+https://mailpit.localhost {
+    tls internal
+    reverse_proxy mailpit:8025 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {host}
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Adminer - Database management
+# -----------------------------------------------------------------------------
+https://adminer.localhost {
+    tls internal
+    reverse_proxy adminer:8080 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {host}
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Flower - Celery monitoring
+# -----------------------------------------------------------------------------
+https://flower.localhost {
+    tls internal
+    basicauth {
+        admin JDJhJDEwJE5vbU1zY2x6VXZkLk5vbU1zY2x6VXZkLk5vbU1zY2x6VXZk  # admin:changethis
+    }
+    reverse_proxy flower:5555 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {host}
+    }
+}
+
+# -----------------------------------------------------------------------------
+# MinIO Console
+# -----------------------------------------------------------------------------
+https://minio.localhost {
+    tls internal
+    reverse_proxy minio:9001 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {host}
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Ollama API (for direct access if needed)
+# -----------------------------------------------------------------------------
+https://ollama.localhost {
+    tls internal
+    reverse_proxy ollama:11434 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {host}
+    }
+}

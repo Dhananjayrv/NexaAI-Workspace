@@ -1,0 +1,199 @@
+# ==============================================================================
+# Migration Workflow - Database Migration Drift Check
+# ==============================================================================
+# Runs on: push to main, pull requests, schedule (daily)
+# Performs: Check for migration drift, auto-merge on main if no drift
+# ==============================================================================
+
+name: Migration Drift Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 2 * * *"  # Daily at 2 AM UTC
+  workflow_dispatch:
+
+concurrency:
+  group: migration-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Check Migration Drift
+  # ---------------------------------------------------------------------------
+  check-drift:
+    name: Check Migration Drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: nexaai
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: nexaai_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U nexaai -d nexaai_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "uv"
+
+      - name: Install uv
+        run: curl -LsSf https://astral.sh/uv/0.5.0/install.sh | sh
+
+      - name: Install dependencies
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv sync --workspace --frozen
+
+      - name: Run migrations
+        id: migrate
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          cd backend
+          # Run migrations
+          uv run alembic upgrade head
+          # Check for drift by generating a new migration
+          uv run alembic revision --autogenerate -m "check_drift" --head=head
+        env:
+          DATABASE_URL: postgresql+asyncpg://nexaai:testpass@localhost:5432/nexaai_test
+
+      - name: Check for drift
+        id: drift
+        run: |
+          cd backend
+          # Check if any migration files were generated
+          NEW_MIGRATIONS=$(git status --porcelain alembic/versions/ | grep "^??" | wc -l)
+          if [ "$NEW_MIGRATIONS" -gt 0 ]; then
+            echo "drift=true" >> $GITHUB_OUTPUT
+            echo "Drift detected! New migration files generated:"
+            git status --porcelain alembic/versions/
+            # Show the diff
+            git diff alembic/versions/
+          else
+            echo "drift=false" >> $GITHUB_OUTPUT
+            echo "No drift detected."
+          fi
+        shell: bash
+
+      - name: Clean up generated migration
+        if: steps.drift.outputs.drift == 'true'
+        run: |
+          cd backend
+          git checkout -- alembic/versions/
+        shell: bash
+
+      - name: Comment on PR with drift status
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { drift } = require('${{ steps.drift.outputs.drift }}');
+            const output = drift === 'true'
+              ? '⚠️ **Migration Drift Detected!**\n\nNew migration files would be generated. Please review and create a proper migration.'
+              : '✅ **No Migration Drift**\n\nDatabase schema is in sync with models.';
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: output
+            })
+
+  # ---------------------------------------------------------------------------
+  # Auto-merge on Main (if no drift)
+  # ---------------------------------------------------------------------------
+  auto-merge:
+    name: Auto-merge Dependabot PRs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: check-drift
+    if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]' && needs.check-drift.outputs.drift == 'false'
+    permissions:
+      pull-requests: write
+      contents: write
+    steps:
+      - name: Enable auto-merge for Dependabot PRs
+        uses: peter-evans/enable-auto-merge@v3
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          pull-request-number: ${{ github.event.pull_request.number }}
+          merge-method: squash
+
+  # ---------------------------------------------------------------------------
+  # Generate Migration (manual trigger)
+  # ---------------------------------------------------------------------------
+  generate-migration:
+    name: Generate Migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "uv"
+
+      - name: Install uv
+        run: curl -LsSf https://astral.sh/uv/0.5.0/install.sh | sh
+
+      - name: Install dependencies
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv sync --workspace --frozen
+
+      - name: Generate migration
+        id: generate
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          cd backend
+          # Generate migration with timestamp
+          TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
+          uv run alembic revision --autogenerate -m "auto_${TIMESTAMP}"
+          # Show generated files
+          git status --porcelain alembic/versions/
+        env:
+          DATABASE_URL: postgresql+asyncpg://nexaai:testpass@localhost:5432/nexaai_test
+
+      - name: Create PR with migration
+        if: steps.generate.outputs.drift == 'true'
+        uses: peter-evans/create-pull-request@v5
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: "chore: add database migration"
+          title: "chore: add database migration"
+          body: |
+            This PR adds a new database migration generated automatically.
+            
+            Please review the migration file before merging.
+          branch: chore/migration-${{ github.run_number }}
+          labels: migration,dependencies

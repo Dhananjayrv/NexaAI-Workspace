@@ -1,0 +1,232 @@
+# ==============================================================================
+# Dependabot Configuration - Automated Dependency Updates
+# ==============================================================================
+# This file configures Dependabot for automated dependency updates
+# ==============================================================================
+
+version: 2
+
+# Update schedule for different ecosystems
+updates:
+  # Python dependencies (backend)
+  - package-ecosystem: "pip"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "02:00"
+      timezone: "UTC"
+    labels:
+      - "dependencies"
+      - "python"
+    commit-message:
+      prefix: "deps(python)"
+      include: "scope"
+    open-pull-requests-limit: 10
+    reviewers:
+      - "Dhananjayrv"
+    assignees:
+      - "Dhananjayrv"
+    allow:
+      - dependency-type: "direct"
+      - dependency-type: "indirect"
+    ignore:
+      # Ignore major version updates for these packages
+      - dependency-name: "fastapi"
+        update-type: "version-update:semver-major"
+      - dependency-name: "sqlalchemy"
+        update-type: "version-update:semver-major"
+      - dependency-name: "pydantic"
+        update-type: "version-update:semver-major"
+      - dependency-name: "langchain"
+        update-type: "version-update:semver-major"
+      - dependency-name: "langchain-core"
+        update-type: "version-update:semver-major"
+      - dependency-name: "langchain-community"
+        update-type: "version-update:semver-major"
+      - dependency-name: "celery"
+        update-type: "version-update:semver-major"
+      - dependency-name: "redis"
+        update-type: "version-update:semver-major"
+      - dependency-name: "stripe"
+        update-type: "version-update:semver-major"
+    # Group updates for related packages
+    groups:
+      fastapi-ecosystem:
+        patterns:
+          - "fastapi*"
+          - "uvicorn*"
+          - "starlette*"
+      sqlalchemy-ecosystem:
+        patterns:
+          - "sqlalchemy*"
+          - "sqlmodel*"
+          - "asyncpg*"
+          - "psycopg*"
+          - "alembic*"
+          - "pgvector*"
+      langchain-ecosystem:
+        patterns:
+          - "langchain*"
+      ai-providers:
+        patterns:
+          - "openai*"
+          - "anthropic*"
+          - "google-generativeai*"
+          - "groq*"
+          - "mistralai*"
+          - "cohere*"
+          - "ollama*"
+      auth-security:
+        patterns:
+          - "python-jose*"
+          - "passlib*"
+          - "pwdlib*"
+          - "pyotp*"
+          - "qrcode*"
+          - "email-validator*"
+      monitoring:
+        patterns:
+          - "sentry-sdk*"
+          - "structlog*"
+          - "prometheus-client*"
+      dev-tools:
+        patterns:
+          - "pytest*"
+          - "mypy*"
+          - "ruff*"
+          - "black*"
+          - "isort*"
+          - "pre-commit*"
+          - "playwright*"
+          - "ty*"
+          - "coverage*"
+          - "faker*"
+          - "factory-boy*"
+
+  # Python dependencies (root workspace)
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "02:30"
+      timezone: "UTC"
+    labels:
+      - "dependencies"
+      - "python"
+      - "workspace"
+    commit-message:
+      prefix: "deps(python-workspace)"
+      include: "scope"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "Dhananjayrv"
+    assignees:
+      - "Dhananjayrv"
+
+  # JavaScript/TypeScript dependencies (frontend)
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+      time: "02:00"
+      timezone: "UTC"
+    labels:
+      - "dependencies"
+      - "javascript"
+      - "typescript"
+      - "frontend"
+    commit-message:
+      prefix: "deps(frontend)"
+      include: "scope"
+    open-pull-requests-limit: 10
+    reviewers:
+      - "Dhananjayrv"
+    assignees:
+      - "Dhananjayrv"
+    allow:
+      - dependency-type: "direct"
+      - dependency-type: "indirect"
+    ignore:
+      # Ignore major version updates for these packages
+      - dependency-name: "react"
+        update-type: "version-update:semver-major"
+      - dependency-name: "react-dom"
+        update-type: "version-update:semver-major"
+      - dependency-name: "vite"
+        update-type: "version-update:semver-major"
+      - dependency-name: "@tanstack/react-router"
+        update-type: "version-update:semver-major"
+      - dependency-name: "@tanstack/react-query"
+        update-type: "version-update:semver-major"
+      - dependency-name: "tailwindcss"
+        update-type: "version-update:semver-major"
+      - dependency-name: "typescript"
+        update-type: "version-update:semver-major"
+    groups:
+      react-ecosystem:
+        patterns:
+          - "react*"
+          - "@types/react*"
+      tanstack:
+        patterns:
+          - "@tanstack/*"
+      radix-ui:
+        patterns:
+          - "@radix-ui/*"
+      tailwind:
+        patterns:
+          - "tailwind*"
+          - "@tailwindcss/*"
+      testing:
+        patterns:
+          - "@playwright/*"
+          - "@testing-library/*"
+      build-tools:
+        patterns:
+          - "vite*"
+          - "@vitejs/*"
+          - "typescript*"
+          - "@biomejs/*"
+
+  # GitHub Actions dependencies
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "02:00"
+      timezone: "UTC"
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "deps(github-actions)"
+      include: "scope"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "Dhananjayrv"
+    assignees:
+      - "Dhananjayrv"
+
+  # Docker dependencies
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "thursday"
+      time: "02:00"
+      timezone: "UTC"
+    labels:
+      - "dependencies"
+      - "docker"
+    commit-message:
+      prefix: "deps(docker)"
+      include: "scope"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "Dhananjayrv"
+    assignees:
+      - "Dhananjayrv"

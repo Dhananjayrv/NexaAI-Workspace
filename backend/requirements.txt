@@ -1,0 +1,115 @@
+# ==============================================================================
+# Backend Requirements for NexaAI Workspace
+# ==============================================================================
+# Generated from pyproject.toml - keep in sync
+# Install: pip install -r requirements.txt
+# ==============================================================================
+
+# Core FastAPI
+fastapi[standard]>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+
+# Database - SQLAlchemy 2.0 async with asyncpg
+sqlalchemy>=2.0.30,<3.0.0
+sqlmodel>=0.0.22,<1.0.0
+asyncpg>=0.29.0,<1.0.0
+psycopg[binary,pool]>=3.2.0,<4.0.0
+pgvector>=0.2.0,<1.0.0
+alembic>=1.13.0,<2.0.0
+
+# Redis & Caching
+redis>=5.0.0,<6.0.0
+aioredis>=2.0.0,<3.0.0
+
+# Background Jobs
+celery>=5.3.0,<6.0.0
+flower>=2.0.0,<3.0.0
+
+# Authentication & Security
+python-jose[cryptography]>=3.3.0,<4.0.0
+passlib[argon2,bcrypt]>=1.7.4,<2.0.0
+pwdlib[argon2,bcrypt]>=0.3.1,<1.0.0
+python-multipart>=0.0.9,<1.0.0
+email-validator>=2.1.0,<3.0.0
+pyotp>=2.9.0,<3.0.0
+qrcode>=7.4.0,<8.0.0
+cryptography>=42.0.0,<43.0.0
+bcrypt>=4.1.0,<5.0.0
+argon2-cffi>=23.1.0,<24.0.0
+
+# AI/ML - LangChain ecosystem
+langchain>=0.3.0,<1.0.0
+langchain-core>=0.3.0,<1.0.0
+langchain-community>=0.3.0,<1.0.0
+langchain-ollama>=0.2.0,<1.0.0
+langchain-openai>=0.2.0,<1.0.0
+langchain-anthropic>=0.2.0,<1.0.0
+langchain-google-genai>=0.2.0,<1.0.0
+langchain-groq>=0.2.0,<1.0.0
+langchain-mistralai>=0.2.0,<1.0.0
+langchain-cohere>=0.2.0,<1.0.0
+
+# Vector stores & Embeddings
+sentence-transformers>=3.0.0,<4.0.0
+chromadb>=0.5.0,<1.0.0
+
+# HTTP & External APIs
+httpx>=0.27.0,<1.0.0
+aiohttp>=3.9.0,<4.0.0
+openai>=1.35.0,<2.0.0
+anthropic>=0.30.0,<1.0.0
+google-generativeai>=0.7.0,<1.0.0
+groq>=0.10.0,<1.0.0
+mistralai>=1.0.0,<2.0.0
+cohere>=5.0.0,<6.0.0
+ollama>=0.4.0,<1.0.0
+
+# Payments & Billing
+stripe>=8.0.0,<9.0.0
+
+# Email
+sendgrid>=6.10.0,<7.0.0
+emails>=1.1.2,<2.0.0
+jinja2>=3.1.4,<4.0.0
+
+# File Processing
+python-magic>=0.4.27,<1.0.0
+pypdf>=4.0.0,<5.0.0
+python-docx>=1.1.0,<2.0.0
+openpyxl>=3.1.0,<4.0.0
+markdown-it-py>=3.0.0,<4.0.0
+beautifulsoup4>=4.12.0,<5.0.0
+tiktoken>=0.7.0,<1.0.0
+
+# Configuration
+pydantic>=2.8.0,<3.0.0
+pydantic-settings>=2.3.0,<3.0.0
+python-dotenv>=1.0.0,<2.0.0
+
+# Monitoring & Logging
+sentry-sdk[fastapi]>=2.7.0,<3.0.0
+structlog>=24.0.0,<25.0.0
+prometheus-client>=0.19.0,<1.0.0
+
+# Utilities
+python-dateutil>=2.9.0,<3.0.0
+pytz>=2024.1,<2025.0
+uuid6>=1.10.0,<2.0.0
+
+# Development dependencies (install with: pip install -r requirements-dev.txt)
+# pytest>=8.2.0,<9.0.0
+# pytest-asyncio>=0.23.0,<1.0.0
+# pytest-cov>=5.0.0,<6.0.0
+# pytest-mock>=3.12.0,<4.0.0
+# faker>=3.0.0,<4.0.0
+# factory-boy>=3.3.0,<4.0.0
+# mypy>=1.10.0,<2.0.0
+# ruff>=0.5.0,<1.0.0
+# black>=24.0.0,<25.0.0
+# isort>=5.13.0,<6.0.0
+# pre-commit>=3.7.0,<4.0.0
+# playwright>=1.45.0,<2.0.0
+# coverage>=7.6.0,<8.0.0
+# bandit>=1.7.8
+# pip-audit>=2.7.0
+# semgrep>=1.95.0

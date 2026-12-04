@@ -1,88 +1,584 @@
-# Full Stack FastAPI Template
+# NexaAI Workspace - Unified DevOps Infrastructure
 
-[![Test Docker Compose](../../actions/workflows/test-docker-compose.yml/badge.svg)](../../actions/workflows/test-docker-compose.yml)
-[![Test Backend](../../actions/workflows/test-backend.yml/badge.svg)](../../actions/workflows/test-backend.yml)
+> **Complete DevOps infrastructure for NexaAI Workspace** - A unified AI-powered workspace platform with FastAPI backend, React frontend, PostgreSQL with pgvector, and comprehensive CI/CD, monitoring, and deployment automation.
 
-## Technology Stack and Features
+[![CI](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/ci.yml/badge.svg)](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/ci.yml)
+[![CD](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/cd.yml/badge.svg)](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/cd.yml)
+[![Security](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/security.yml/badge.svg)](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/security.yml)
+[![Docker](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/docker.yml/badge.svg)](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/docker.yml)
 
-- ⚡ [**FastAPI**](https://fastapi.tiangolo.com) for the Python backend API.
-  - 🧰 [SQLModel](https://sqlmodel.tiangolo.com) for the Python SQL database interactions (ORM).
-  - 🔍 [Pydantic](https://docs.pydantic.dev), used by FastAPI, for the data validation and settings management.
-  - 💾 [PostgreSQL](https://www.postgresql.org) as the SQL database.
-- 🚀 [React](https://react.dev) for the frontend.
-  - 🧩 Built into the backend application and served by FastAPI on the same domain as the API.
-  - 💃 Using TypeScript, hooks, [Vite](https://vitejs.dev), and other parts of a modern frontend stack.
-  - 🎨 [Tailwind CSS](https://tailwindcss.com) and [shadcn/ui](https://ui.shadcn.com) for the frontend components.
-  - 🤖 An automatically generated frontend client.
-  - 🧪 [Playwright](https://playwright.dev) for end-to-end testing.
-  - 🦇 Dark mode support.
-- ☁️ [FastAPI Cloud](https://fastapicloud.com) for deployment.
-- 🐋 [Docker Compose](https://www.docker.com) for local services and self-hosted deployment.
-  - 📞 [Traefik](https://traefik.io) as a reverse proxy with automatic HTTPS.
-- 🔒 Secure password hashing by default.
-- 🔑 JWT (JSON Web Token) authentication.
-- 📫 Email-based password recovery.
-- ✉️ [React Email](https://react.email) for email templates.
-- 📬 [Mailpit](https://mailpit.axllent.org) for local email testing during development.
-- ✅ Tests with [Pytest](https://pytest.org).
-- 🏭 CI (continuous integration) and CD (continuous deployment) based on GitHub Actions.
+---
 
-### Dashboard Login
+## 📋 Table of Contents
 
-![Dashboard login screenshot](img/login.png)
+- [Overview](#overview)
+- [Architecture](#architecture)
+- [Quick Start](#quick-start)
+- [Services](#services)
+- [Configuration](#configuration)
+- [Development](#development)
+- [Deployment](#deployment)
+- [Monitoring & Observability](#monitoring--observability)
+- [Security](#security)
+- [Backup & Restore](#backup--restore)
+- [Documentation](#documentation)
+- [Contact](#contact)
 
-### Dashboard - Admin
+---
 
-![Admin dashboard screenshot](img/dashboard.png)
+## Overview
 
-### Dashboard - Items
+This repository contains the **complete DevOps infrastructure** for NexaAI Workspace, merging configurations from Repo A and Repo B into a unified, production-ready setup.
 
-![Items dashboard screenshot](img/dashboard-items.png)
+### Key Features
 
-### Dashboard - Dark Mode
+| Category | Technologies |
+|----------|--------------|
+| **Backend** | FastAPI, Python 3.12, uv, SQLAlchemy 2.0, Alembic |
+| **Frontend** | React 19, Vite, TypeScript, TanStack Router, shadcn/ui |
+| **Database** | PostgreSQL 16 + pgvector, 19 models, RLS |
+| **Cache/Queue** | Redis 7, Celery, Flower |
+| **Storage** | MinIO (S3-compatible) |
+| **AI/ML** | Ollama (local), OpenAI, Anthropic, Google, Groq, Mistral, Cohere |
+| **Proxy (Dev)** | Caddy (auto HTTPS) |
+| **Proxy (Prod)** | Traefik (Let's Encrypt, mTLS) |
+| **CI/CD** | GitHub Actions (CI, CD, Security, Migration, Dependabot) |
+| **Monitoring** | Prometheus, Grafana, Loki, Alertmanager |
+| **Container** | Multi-stage Docker, non-root, health checks |
 
-![Dark mode dashboard screenshot](img/dashboard-dark.png)
+---
 
-### React Email Templates
+## Architecture
 
-![Email templates screenshot](img/react-email.png)
+```
+┌─────────────────────────────────────────────────────────────────┐
+                        NEXAAI WORKSPACE
+└─────────────────────────────────────────────────────────────────┘
+                                    │
+                    ┌───────────────┼───────────────┐
+                    ▼               ▼               ▼
+            ┌─────────────┐ ┌─────────────┐ ┌─────────────┐
+            │   Caddy     │ │  Traefik    │ │  Nginx      │
+            │  (Dev)      │ │  (Prod)     │ │  (Frontend) │
+            └──────┬──────┘ └──────┬──────┘ └──────┬──────┘
+                   │               │               │
+         ┌─────────┴─────────┐     │     ┌────────┴────────┐
+         ▼                   ▼     ▼     ▼                 ▼
+    ┌─────────┐         ┌─────────┐             ┌─────────────┐
+    │ Frontend│         │ Backend │             │  MinIO      │
+    │ (React) │◄───────▶│(FastAPI)│◄────────────▶│  (Storage)  │
+    └────┬────┘         └────┬────┘             └──────┬──────┘
+         │                   │                        │
+    ┌────┴────┐         ┌────┴────┐            ┌─────┴─────┐
+    │         │         │         │            │           │
+    ▼         ▼         ▼         ▼            ▼           ▼
+┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐
+│Postgres│ │ Redis  │ │ Ollama │ │Celery  │ │Promethe│ │ Grafana│
+│+pgvector│ │        │ │(LLM)   │ │Workers │ │us      │ │        │
+└────────┘ └────────┘ └────────┘ └────────┘ └────────┘ └────────┘
+```
 
-### Mailpit - Local Email Testing
+---
 
-![Mailpit screenshot](img/mailpit.png)
+## Quick Start
 
-### Interactive API Documentation
+### Prerequisites
 
-![API docs](img/docs.png)
+- Docker >= 24.0 & Docker Compose >= 2.20
+- Git >= 2.40
+- 16 GB RAM, 4+ CPU cores (development)
+- GPU optional (for Ollama)
 
-## How to Use It
+### 1. Clone & Configure
 
-Click the **Use this template** button at the top of this page to create a new repository.
+```bash
+git clone https://github.com/Dhananjayrv/NexaAI-Workspace.git
+cd NexaAI-Workspace
 
-## Backend Development
+# Copy environment template
+cp .env.example .env.development
 
-Backend docs: [backend/README.md](./backend/README.md).
+# Start all services
+docker compose up --build
+```
 
-## Frontend Development
+### 2. Run Migrations
 
-Frontend docs: [frontend/README.md](./frontend/README.md).
+```bash
+# In another terminal
+docker compose -f docker-compose.migrate.yml run --rm migrate
+```
 
-## Deployment
+### 3. Access Applications
 
-FastAPI Cloud deployment: [deployment.md](./deployment.md).
+| Service | URL |
+|---------|-----|
+| **Frontend** | https://localhost |
+| **Backend API** | https://localhost/api |
+| **API Docs** | https://localhost/docs |
+| **Mailpit** | https://mailpit.localhost |
+| **Adminer** | https://adminer.localhost |
+| **MinIO Console** | https://minio.localhost |
+| **Flower (Celery)** | https://flower.localhost |
 
-Self-hosted deployment with Docker Compose: [deployment-docker-compose.md](./deployment-docker-compose.md).
+---
+
+## Services
+
+### Core Services
+
+| Service | Port | Description |
+|---------|------|-------------|
+| **Caddy** | 80, 443 | Dev reverse proxy with auto HTTPS |
+| **Backend** | 8000 | FastAPI application |
+| **Frontend** | 3000 | React + Vite dev server |
+| **Worker** | - | Celery background jobs |
+| **Flower** | 5555 | Celery monitoring |
+
+### Data Services
+
+| Service | Port | Description |
+|---------|------|-------------|
+| **PostgreSQL** | 5432 | Primary database with pgvector |
+| **Redis** | 6379 | Cache, sessions, Celery broker |
+| **MinIO** | 9000/9001 | S3-compatible object storage |
+| **Ollama** | 11434 | Local LLM inference |
+
+### Monitoring (Production)
+
+| Service | Port | Description |
+|---------|------|-------------|
+| **Prometheus** | 9090 | Metrics collection |
+| **Grafana** | 3000 | Dashboards & visualization |
+| **Loki** | 3100 | Log aggregation |
+| **Alertmanager** | 9093 | Alert routing |
+| **Traefik** | 8080 | Reverse proxy dashboard |
+
+---
+
+## Configuration
+
+### Environment Files
+
+| File | Purpose | Committed |
+|------|---------|-----------|
+| `.env.example` | Template with all variables | ✅ |
+| `.env.development` | Local development defaults | ✅ |
+| `.env.production` | Production template (no secrets) | ❌ |
+
+### Required Variables (Production)
+
+```bash
+# Application
+PROJECT_NAME=NexaAI Workspace
+SECRET_KEY=<64-char-random>
+FASTAPI_ENV=production
+
+# Database
+POSTGRES_PASSWORD=<64-char-random>
+
+# MinIO
+MINIO_ROOT_PASSWORD=<64-char-random>
+
+# Authentication
+FIRST_SUPERUSER=admin@yourdomain.com
+FIRST_SUPERUSER_PASSWORD=<64-char-random>
+
+# Email
+SMTP_HOST=smtp.sendgrid.net
+SMTP_PASSWORD=<sendgrid-api-key>
+
+# Domain
+DOMAIN=yourdomain.com
+ACME_EMAIL=admin@yourdomain.com
+
+# Monitoring
+GRAFANA_ADMIN_PASSWORD=<secure-password>
+FLOWER_PASSWORD=<secure-password>
+TRAEFIK_AUTH=<htpasswd-output>
+```
+
+### Generate Secrets
+
+```bash
+# All secrets (run each and save)
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+# Or use the Makefile
+make generate-secrets
+```
+
+---
 
 ## Development
 
-General development docs: [development.md](./development.md).
+### Using Makefile
 
-This includes the local FastAPI and Vite workflow, Docker Compose services, `.env` configuration, and more.
+```bash
+# Start development environment
+make dev
 
-## Release Notes
+# Run tests
+make test
 
-Check the file [release-notes.md](./release-notes.md).
+# Lint code
+make lint
 
-## License
+# Format code
+make format
 
-The Full Stack FastAPI Template is licensed under the terms of the MIT license.
+# Run migrations
+make migrate
+
+# Seed demo data
+make seed
+
+# Create admin user
+make admin
+
+# View logs
+make docker-logs
+
+# Clean up
+make clean
+```
+
+### Manual Commands
+
+```bash
+# Backend shell
+docker compose exec backend bash
+
+# Frontend shell
+docker compose exec frontend sh
+
+# Database shell
+docker compose exec db psql -U nexaai -d nexaai
+
+# Redis shell
+docker compose exec redis redis-cli
+
+# Run backend tests
+docker compose exec backend uv run pytest -v
+
+# Run frontend tests
+docker compose exec frontend bunx playwright test
+```
+
+### Hot Reload
+
+Both backend and frontend support hot reload via Docker Compose `develop.watch`:
+
+- **Backend**: Code changes sync automatically, Python changes trigger restart
+- **Frontend**: Vite HMR for instant updates
+
+---
+
+## Deployment
+
+### Staging Deployment
+
+Automatic on push to `main`:
+
+```bash
+# Configure GitHub Secrets:
+STAGING_HOST, STAGING_USER, STAGING_SSH_KEY
+```
+
+### Production Deployment
+
+Manual trigger via GitHub Actions:
+
+```bash
+# Configure GitHub Secrets:
+PRODUCTION_HOST, PRODUCTION_USER, PRODUCTION_SSH_KEY
+# Plus all production environment variables
+
+# Trigger deployment
+gh workflow run cd.yml -f environment=production
+```
+
+### Manual Deployment
+
+```bash
+# On server
+git clone https://github.com/Dhananjayrv/NexaAI-Workspace.git /opt/nexaai-production
+cd /opt/nexaai-production
+
+# Configure environment
+cp .env.example .env.production
+vim .env.production  # Fill in ALL values
+
+# Deploy
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.migrate.yml run --rm migrate
+docker compose -f docker-compose.prod.yml up -d
+```
+
+### Zero-Downtime Deployments
+
+Production uses rolling updates:
+
+```yaml
+# docker-compose.prod.yml
+deploy:
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: start-first
+```
+
+---
+
+## Monitoring & Observability
+
+### Grafana Dashboards
+
+Pre-configured dashboards in `grafana/dashboards/`:
+
+- **API Dashboard** - Request rates, latency, errors
+- **Database Dashboard** - Connections, cache hit ratio, query performance
+- **AI/ML Dashboard** - LLM usage, token costs, latency
+- **Business Dashboard** - Users, revenue, engagement
+
+### Access
+
+```bash
+# Development
+https://grafana.localhost
+
+# Production
+https://grafana.yourdomain.com
+```
+
+### Default Credentials
+
+- **Username**: `admin`
+- **Password**: `GRAFANA_ADMIN_PASSWORD` (from environment)
+
+### Key Metrics
+
+```promql
+# Service health
+up{job=~"backend|frontend|worker|postgresql|redis"}
+
+# Error rate
+sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))
+
+# Latency (p95)
+histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))
+
+# Database connections
+pg_stat_activity_count / pg_settings_max_connections
+```
+
+### Log Aggregation
+
+Loki collects logs from all services:
+
+```bash
+# Query examples in Grafana
+{service="backend"} |= "error"
+{service="worker"} | json | level="ERROR"
+```
+
+### Alerting
+
+Alertmanager routes alerts:
+
+- **Critical** → PagerDuty, Slack #alerts-critical, Email
+- **Warning** → Slack #alerts-warning, Email
+- **AI/ML** → Slack #alerts-ai
+- **Database** → Slack #alerts-database
+
+---
+
+## Security
+
+### Implemented Security Measures
+
+| Layer | Implementation |
+|-------|----------------|
+| **Network** | Private Docker networks, minimal port exposure |
+| **Transport** | TLS 1.2+ everywhere, HSTS, mTLS (prod) |
+| **Application** | Security headers, CSP, rate limiting, CORS |
+| **Authentication** | JWT, bcrypt/argon2, TOTP, OAuth2 |
+| **Authorization** | RBAC, RLS, resource-level permissions |
+| **Secrets** | Environment variables, Docker secrets, no hardcoded secrets |
+| **Scanning** | SAST (Bandit, Semgrep), SCA (pip-audit, npm audit), Secrets (TruffleHog), Container (Trivy) |
+
+### Security Headers
+
+```nginx
+X-Frame-Options: SAMEORIGIN
+X-Content-Type-Options: nosniff
+X-XSS-Protection: 1; mode=block
+Referrer-Policy: strict-origin-when-cross-origin
+Content-Security-Policy: default-src 'self'; ...
+Permissions-Policy: geolocation=(), microphone=(), camera=()
+```
+
+### Rate Limiting
+
+```yaml
+# API: 100 req/s burst 200
+# Auth: 10 req/s burst 20
+# Upload: 5 req/s burst 10
+```
+
+### Vulnerability Scanning
+
+Automated in CI/CD:
+
+```bash
+# SAST
+bandit -r backend/
+semgrep --config=auto backend/ frontend/
+
+# SCA
+pip-audit -r backend/requirements.txt
+npm audit
+
+# Secrets
+trufflehog .
+
+# Containers
+trivy image nexaai-backend:latest
+```
+
+---
+
+## Backup & Restore
+
+### Automated Backups
+
+- **PostgreSQL**: Daily `pg_dump` + continuous WAL archiving
+- **Redis**: Daily RDB + AOF
+- **MinIO**: Daily `mc mirror`
+- **Config**: Git + sealed secrets
+
+### Retention
+
+| Tier | Storage | Retention |
+|------|---------|-----------|
+| Hot | SSD | 7 days |
+| Warm | HDD | 30 days |
+| Cold | Glacier | 1 year |
+| Frozen | Deep Archive | 7 years |
+
+### Manual Commands
+
+```bash
+# Backup database
+make backup
+
+# Restore database
+make restore DATE=20240115_020000
+
+# Full system restore
+make full-restore DATE=20240115_020000
+
+# Verify data integrity
+make verify
+```
+
+### Disaster Recovery
+
+See [BACKUP_RESTORE.md](BACKUP_RESTORE.md) for detailed procedures.
+
+---
+
+## Documentation
+
+| Document | Description |
+|----------|-------------|
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Complete deployment guide |
+| [BACKUP_RESTORE.md](BACKUP_RESTORE.md) | Backup & restore procedures |
+| [UPGRADE.md](UPGRADE.md) | Upgrade & migration guide |
+| [RUNBOOKS/](RUNBOOKS/) | Incident response runbooks |
+
+### Runbooks
+
+- [Database Down](RUNBOOKS/database-down.md)
+- [High Error Rate](RUNBOOKS/high-error-rate.md)
+
+---
+
+## Scripts
+
+Located in `scripts/`:
+
+| Script | Purpose |
+|--------|---------|
+| `dev.py` | Local development orchestrator |
+| `seed_demo.py` | Demo data seeding |
+| `bootstrap_admin.py` | Initial admin creation |
+| `backup_db.sh` | Database backup |
+| `restore_db.sh` | Database restore |
+| `full_restore.sh` | Full system restore |
+| `run_migrations.py` | Migration runner |
+| `verify_data.py` | Data integrity check |
+| `smoke_tests.sh` | Post-deployment validation |
+| `api_smoke_tests.sh` | API endpoint tests |
+| `frontend_smoke_tests.sh` | Frontend tests |
+| `post_upgrade_validation.sh` | Post-upgrade checks |
+| `rollback.sh` | Version rollback |
+
+---
+
+## CI/CD Pipelines
+
+### Workflows in `.github/workflows/`
+
+| Workflow | Trigger | Purpose |
+|----------|---------|---------|
+| `ci.yml` | Push/PR | Lint, type-check, test, build |
+| `cd.yml` | Push/main, manual | Build, push, deploy |
+| `security.yml` | Push/PR, weekly | SAST, SCA, secret scan, container scan |
+| `migration.yml` | Push/PR, daily | Migration drift check, auto-merge |
+| `dependabot.yml` | Weekly | Automated dependency updates |
+
+### Branch Protection
+
+- `main` requires: CI pass, code review, up-to-date
+- Auto-merge for Dependabot PRs (if no drift)
+
+---
+
+## Versioning
+
+### Semantic Versioning
+
+```
+MAJOR.MINOR.PATCH (e.g., 2.1.3)
+
+MAJOR: Breaking changes
+MINOR: New features (backward compatible)
+PATCH: Bug fixes (backward compatible)
+```
+
+### Release Process
+
+```bash
+# Bump version
+make bump-version TYPE=patch|minor|major
+
+# Creates tag and pushes
+# Triggers CD workflow
+# Creates GitHub Release
+```
+
+---
+
+## Support
+
+For issues, questions, or contributions:
+
+- **GitHub Issues**: https://github.com/Dhananjayrv/NexaAI-Workspace/issues
+- **Email**: kdhananjay444@gmail.com
+- **LinkedIn**: https://www.linkedin.com/in/dhananjay-kumar-singh-1b2688236/
+- **GitHub**: https://github.com/Dhananjayrv
+
+---
+
+*Built with ❤️ by Dhananjay Kumar Singh*
+*Last updated: 2024*

@@ -1,0 +1,34 @@
+# ==============================================================================
+# Playwright Dockerfile - For E2E Testing
+# ==============================================================================
+
+FROM mcr.microsoft.com/playwright:v1.65-noble
+
+ENV NODE_ENV=test \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    CI=true
+
+WORKDIR /app
+
+# Install Bun
+RUN curl -fsSL https://bun.sh/install | bash
+ENV PATH="/root/.bun/bin:${PATH}"
+
+# Copy package files
+COPY package.json bun.lock ./
+COPY apps/frontend/package.json ./apps/frontend/
+COPY apps/frontend/bun.lock ./apps/frontend/ 2>/dev/null || true
+
+# Install dependencies
+RUN bun install --frozen-lockfile
+
+# Copy source code
+COPY apps/frontend ./apps/frontend
+COPY packages ./packages
+
+# Build frontend for testing
+WORKDIR /app/apps/frontend
+RUN bun run build
+
+# Default command runs tests
+CMD ["bun", "run", "test"]

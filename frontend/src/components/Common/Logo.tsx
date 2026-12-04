@@ -1,11 +1,8 @@
-import { Link } from "@tanstack/react-router"
+"use client"
 
-import { useTheme } from "@/components/theme-provider"
+import { Link } from "@tanstack/react-router"
+import { Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
-import icon from "/assets/images/fastapi-icon.svg"
-import iconLight from "/assets/images/fastapi-icon-light.svg"
-import logo from "/assets/images/fastapi-logo.svg"
-import logoLight from "/assets/images/fastapi-logo-light.svg"
 
 interface LogoProps {
   variant?: "full" | "icon" | "responsive"
@@ -13,48 +10,20 @@ interface LogoProps {
   asLink?: boolean
 }
 
-export function Logo({
-  variant = "full",
-  className,
-  asLink = true,
-}: LogoProps) {
-  const { resolvedTheme } = useTheme()
-  const isDark = resolvedTheme === "dark"
+export function Logo({ variant = "full", className, asLink = true }: LogoProps) {
+  const Component = asLink ? Link : "div"
 
-  const fullLogo = isDark ? logoLight : logo
-  const iconLogo = isDark ? iconLight : icon
-
-  const content =
-    variant === "responsive" ? (
-      <>
-        <img
-          src={fullLogo}
-          alt="FastAPI"
-          className={cn(
-            "h-6 w-auto group-data-[collapsible=icon]:hidden",
-            className,
-          )}
-        />
-        <img
-          src={iconLogo}
-          alt="FastAPI"
-          className={cn(
-            "size-5 hidden group-data-[collapsible=icon]:block",
-            className,
-          )}
-        />
-      </>
-    ) : (
-      <img
-        src={variant === "full" ? fullLogo : iconLogo}
-        alt="FastAPI"
-        className={cn(variant === "full" ? "h-6 w-auto" : "size-5", className)}
-      />
-    )
-
-  if (!asLink) {
-    return content
-  }
-
-  return <Link to="/">{content}</Link>
+  return (
+    <Component
+      to="/"
+      className={cn("flex items-center gap-2", className)}
+    >
+      <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center">
+        <Sparkles className="h-5 w-5 text-primary-foreground" />
+      </div>
+      {(variant === "full" || (variant === "responsive" && !asLink)) && (
+        <span className="font-bold text-xl text-foreground">NexaAI</span>
+      )}
+    </Component>
+  )
 }

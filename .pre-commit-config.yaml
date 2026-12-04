@@ -1,83 +1,158 @@
-# See https://pre-commit.com for more information
-# See https://pre-commit.com/hooks.html for more hooks
+# ==============================================================================
+# Pre-commit Configuration for NexaAI Workspace
+# ==============================================================================
+# Install: pip install pre-commit && pre-commit install
+# Run: pre-commit run --all-files
+# ==============================================================================
+
 repos:
-  - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
+  # ------------------------------------------------------------
+  # Python - Ruff (linting + formatting)
+  # ------------------------------------------------------------
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.5.0
     hooks:
-      - id: check-added-large-files
-      - id: check-toml
-      - id: check-yaml
-        args:
-          - --unsafe
-      - id: end-of-file-fixer
-        exclude: |
-            (?x)^(
-                frontend/src/client/.*|
-                backend/app/email-templates/.*
-            )$
-      - id: trailing-whitespace
-        exclude: ^frontend/src/client/.*
-  - repo: https://github.com/crate-ci/typos
-    rev: 276087d9a4f06398b3e04825487805e2d7375888 # frozen: v1.52.2
+      - id: ruff
+        args: [--fix, --exit-non-zero-on-fix]
+        types_or: [python, pyi]
+      - id: ruff-format
+        types_or: [python, pyi]
+
+  # ------------------------------------------------------------
+  # Python - MyPy (type checking)
+  # ------------------------------------------------------------
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.10.0
     hooks:
-      - id: typos
-        args: [--force-exclude]
+      - id: mypy
+        additional_dependencies: [
+          "sqlalchemy>=2.0.30",
+          "sqlmodel>=0.0.22",
+          "fastapi>=0.115.0",
+          "pydantic>=2.8.0",
+          "pydantic-settings>=2.3.0",
+        ]
+        args: [--strict, --show-error-codes]
+        types: [python]
+        exclude: ^(alembic|migrations|tests)/
+
+  # ------------------------------------------------------------
+  # Python - Bandit (security linting)
+  # ------------------------------------------------------------
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.7.8
+    hooks:
+      - id: bandit
+        args: [-r, backend/app, -f, json, -o, bandit-report.json]
+        additional_dependencies: ["bandit[toml]"]
+        exclude: ^tests/
+
+  # ------------------------------------------------------------
+  # Python - pip-audit (dependency vulnerabilities)
+  # ------------------------------------------------------------
+  - repo: https://github.com/pypa/pip-audit
+    rev: v2.7.0
+    hooks:
+      - id: pip-audit
+        args: [--desc, --format=json, --output=pip-audit-report.json]
+        files: ^backend/(pyproject\.toml|requirements\.txt)$
+
+  # ------------------------------------------------------------
+  # General - Detect Secrets
+  # ------------------------------------------------------------
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        args: [--baseline, .secrets.baseline]
+        exclude: ^(\.env|\.secrets\.baseline)$
+
+  # ------------------------------------------------------------
+  # General - Gitleaks (secret scanning)
+  # ------------------------------------------------------------
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.18.1
+    hooks:
+      - id: gitleaks
+        args: [--verbose, --redact]
+
+  # ------------------------------------------------------------
+  # General - Checkov (IaC scanning)
+  # ------------------------------------------------------------
+  - repo: https://github.com/bridgecrewio/checkov
+    rev: 3.0.0
+    hooks:
+      - id: checkov
+        args: [-d, ., --framework, dockerfile, --quiet]
+        exclude: ^(\.git|node_modules|\.venv|venv)/
+
+  # ------------------------------------------------------------
+  # General - Hadolint (Dockerfile linting)
+  # ------------------------------------------------------------
+  - repo: https://github.com/hadolint/hadolint
+    rev: v2.12.0
+    hooks:
+      - id: hadolint
+        files: ^(Dockerfile|docker-compose.*\.yml?)$
+        args: [--failure-threshold, error]
+
+  # ------------------------------------------------------------
+  # General - Trivy (container scanning) - optional, slow
+  # ------------------------------------------------------------
+  # - repo: https://github.com/aquasecurity/trivy
+  #   rev: v0.54.0
+  #   hooks:
+  #     - id: trivy
+  #       args: [--severity, HIGH,CRITICAL, --ignore-unfixed]
+  #       files: ^(Dockerfile|docker-compose.*\.yml?)$
+
+  # ------------------------------------------------------------
+  # Frontend - Biome (linting + formatting)
+  # ------------------------------------------------------------
+  - repo: https://github.com/biomejs/biome
+    rev: v2.6.9
+    hooks:
+      - id: biome-check
+        files: ^frontend/.*\.(ts|tsx|json)$
+        args: [--write, --unsafe]
+
+  # ------------------------------------------------------------
+  # Frontend - TypeScript type check
+  # ------------------------------------------------------------
   - repo: local
     hooks:
-      - id: local-biome-check
-        name: biome check
-        entry: npm run lint
-        pass_filenames: false
+      - id: tsc-check
+        name: TypeScript Type Check
+        entry: bunx tsc --noEmit -p tsconfig.build.json
         language: system
-        types: [text]
-        files: ^frontend/
-
-      - id: local-ruff-check
-        name: ruff check
-        entry: uv run ruff check --force-exclude --fix --exit-non-zero-on-fix
-        require_serial: true
-        language: unsupported
-        types: [python]
-
-      - id: local-ruff-format
-        name: ruff format
-        entry: uv run ruff format --force-exclude --exit-non-zero-on-format
-        require_serial: true
-        language: unsupported
-        types_or: [python, markdown]
-
-      - id: local-mypy
-        name: mypy check
-        entry: uv run mypy backend/app
-        require_serial: true
-        language: unsupported
+        files: ^frontend/.*\.(ts|tsx)$
         pass_filenames: false
+        always_run: true
 
-      - id: local-ty
-        name: ty check
-        entry: uv run ty check backend/app
-        require_serial: true
-        language: unsupported
-        pass_filenames: false
+  # ------------------------------------------------------------
+  # General - Commit message validation
+  # ------------------------------------------------------------
+  - repo: https://github.com/committools/pre-commit-commitlint
+    rev: v1.0.0
+    hooks:
+      - id: commitlint
+        stages: [commit-msg]
+        args: [--config, .commitlintrc.json]
 
-      - id: generate-frontend-sdk
-        name: Generate Frontend SDK
-        entry: bash ./scripts/generate-client.sh
-        pass_filenames: false
-        language: unsupported
-        files: ^backend/app/.*\.py$|^backend/pyproject\.toml$|^uv\.lock$|^frontend/openapi-ts\.config\.ts$|^scripts/generate-client\.sh$
-
-      - id: add-release-date
-        language: unsupported
-        name: add date to latest release header
-        entry: uv run python scripts/add_latest_release_date.py
-        files: ^release-notes\.md$
-        pass_filenames: false
-
-      - id: zizmor
-        name: zizmor
-        language: python
-        entry: uv run zizmor .
-        files: ^\.github\/workflows\/
-        require_serial: true
-        pass_filenames: false
+  # ------------------------------------------------------------
+  # General - Trailing whitespace and EOF
+  # ------------------------------------------------------------
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: debug-logger
+      - id: detect-private-key
+      - id: forbid-new-submodules
+      - id: mixed-line-ending
+        args: [--fix=lf]

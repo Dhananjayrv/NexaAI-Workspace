@@ -1,31 +1,33 @@
+"use client"
+
 import { Link } from "@tanstack/react-router"
 import { Button } from "@/components/ui/button"
+import { Home, Search } from "lucide-react"
 
-const NotFound = () => {
+export function NotFound() {
   return (
-    <div
-      className="flex min-h-screen items-center justify-center flex-col p-4"
-      data-testid="not-found"
-    >
-      <div className="flex items-center z-10">
-        <div className="flex flex-col ml-4 items-center justify-center p-4">
-          <span className="text-6xl md:text-8xl font-bold leading-none mb-4">
-            404
-          </span>
-          <span className="text-2xl font-bold mb-2">Oops!</span>
-        </div>
+    <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center p-6">
+      <div className="text-9xl font-bold text-muted-foreground/20">404</div>
+      <div>
+        <h1 className="text-3xl font-bold">Page not found</h1>
+        <p className="text-muted-foreground mt-2 max-w-md">
+          Sorry, we couldn't find the page you're looking for. It might have been moved or doesn't exist.
+        </p>
       </div>
-
-      <p className="text-lg text-muted-foreground mb-4 text-center z-10">
-        The page you are looking for was not found.
-      </p>
-      <div className="z-10">
-        <Link to="/">
-          <Button className="mt-4">Go Back</Button>
-        </Link>
+      <div className="flex gap-4">
+        <Button asChild>
+          <Link to="/">
+            <Home className="h-4 w-4 mr-2" />
+            Go Home
+          </Link>
+        </Button>
+        <Button variant="outline" asChild>
+          <Link to="/search">
+            <Search className="h-4 w-4 mr-2" />
+            Search
+          </Link>
+        </Button>
       </div>
     </div>
   )
 }
-
-export default NotFound

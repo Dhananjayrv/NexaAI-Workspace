@@ -1,0 +1,192 @@
+# ==============================================================================
+# Prometheus Alert Rules - General Service Alerts
+# ==============================================================================
+# ==============================================================================
+
+groups:
+  - name: service-health
+    interval: 30s
+    rules:
+      # Service down alerts
+      - alert: ServiceDown
+        expr: up{job=~"backend|frontend|worker|postgresql|redis|minio|traefik|caddy"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "{{ $labels.job }} on {{ $labels.instance }} has been down for more than 1 minute."
+
+      - alert: ServiceDegraded
+        expr: up{job=~"backend|frontend|worker|postgresql|redis|minio|traefik|caddy"} == 1
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "Service {{ $labels.job }} is degraded"
+          description: "{{ $labels.job }} on {{ $labels.instance }} is up but may be unhealthy."
+
+      # High error rate
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{job="backend",status=~"5.."}[5m])) by (service)
+          /
+          sum(rate(http_requests_total{job="backend"}[5m])) by (service)
+          > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          component: api
+        annotations:
+          summary: "High 5xx error rate on {{ $labels.service }}"
+          description: "5xx error rate is above 5% for {{ $labels.service }}."
+
+      - alert: ElevatedErrorRate
+        expr: |
+          sum(rate(http_requests_total{job="backend",status=~"4.."}[5m])) by (service)
+          /
+          sum(rate(http_requests_total{job="backend"}[5m])) by (service)
+          > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          component: api
+        annotations:
+          summary: "Elevated 4xx error rate on {{ $labels.service }}"
+          description: "4xx error rate is above 10% for {{ $labels.service }}."
+
+      # High latency
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job="backend"}[5m])) by (le, service)) > 2
+        for: 5m
+        labels:
+          severity: warning
+          component: api
+        annotations:
+          summary: "High latency (p95) on {{ $labels.service }}"
+          description: "p95 latency is above 2 seconds for {{ $labels.service }}."
+
+      - alert: VeryHighLatency
+        expr: |
+          histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{job="backend"}[5m])) by (le, service)) > 5
+        for: 2m
+        labels:
+          severity: critical
+          component: api
+        annotations:
+          summary: "Very high latency (p99) on {{ $labels.service }}"
+          description: "p99 latency is above 5 seconds for {{ $labels.service }}."
+
+  - name: resource-usage
+    interval: 60s
+    rules:
+      # CPU usage
+      - alert: HighCPUUsage
+        expr: |
+          sum(rate(process_cpu_seconds_total{job=~"backend|worker"}[5m])) by (service) * 100 > 80
+        for: 10m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "High CPU usage on {{ $labels.service }}"
+          description: "CPU usage is above 80% for {{ $labels.service }}."
+
+      - alert: CriticalCPUUsage
+        expr: |
+          sum(rate(process_cpu_seconds_total{job=~"backend|worker"}[5m])) by (service) * 100 > 95
+        for: 5m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Critical CPU usage on {{ $labels.service }}"
+          description: "CPU usage is above 95% for {{ $labels.service }}."
+
+      # Memory usage
+      - alert: HighMemoryUsage
+        expr: |
+          (sum(process_resident_memory_bytes{job=~"backend|worker"}) by (service) / 1024 / 1024 / 1024) > 3
+        for: 10m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "High memory usage on {{ $labels.service }}"
+          description: "Memory usage is above 3GB for {{ $labels.service }}."
+
+      - alert: CriticalMemoryUsage
+        expr: |
+          (sum(process_resident_memory_bytes{job=~"backend|worker"}) by (service) / 1024 / 1024 / 1024) > 3.5
+        for: 5m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Critical memory usage on {{ $labels.service }}"
+          description: "Memory usage is above 3.5GB for {{ $labels.service }}."
+
+      # Disk usage
+      - alert: HighDiskUsage
+        expr: |
+          (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 15
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "High disk usage on {{ $labels.instance }}"
+          description: "Disk usage is above 85% on {{ $labels.instance }}."
+
+      - alert: CriticalDiskUsage
+        expr: |
+          (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 5
+        for: 2m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Critical disk usage on {{ $labels.instance }}"
+          description: "Disk usage is above 95% on {{ $labels.instance }}."
+
+  - name: container-health
+    interval: 30s
+    rules:
+      # Container restarts
+      - alert: ContainerFrequentRestarts
+        expr: |
+          increase(container_start_time_seconds{job=~"backend|frontend|worker|postgresql|redis|minio|traefik|caddy"}[1h]) > 3
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "Frequent container restarts for {{ $labels.job }}"
+          description: "{{ $labels.job }} has restarted more than 3 times in the last hour."
+
+      # OOM kills
+      - alert: ContainerOOMKill
+        expr: |
+          increase(container_oom_kills_total{job=~"backend|frontend|worker|postgresql|redis|minio|traefik|caddy"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Container OOM kill detected for {{ $labels.job }}"
+          description: "{{ $labels.job }} was killed due to out of memory."
+
+      # High container memory usage
+      - alert: ContainerHighMemoryUsage
+        expr: |
+          (container_memory_usage_bytes{job=~"backend|frontend|worker|postgresql|redis|minio|traefik|caddy"} / container_spec_memory_limit_bytes{job=~"backend|frontend|worker|postgresql|redis|minio|traefik|caddy"}) * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "High container memory usage for {{ $labels.job }}"
+          description: "Container {{ $labels.job }} is using more than 85% of its memory limit."
