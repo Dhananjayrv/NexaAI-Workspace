@@ -1,28 +1,11 @@
 # NexaAI Workspace - Unified DevOps Infrastructure
 
-> **Complete DevOps infrastructure for NexaAI Workspace** - A unified AI-powered workspace platform with FastAPI backend, React frontend, PostgreSQL with pgvector, and comprehensive CI/CD, monitoring, and deployment automation.
+> **Complete DevOps infrastructure for NexaAI Workspace** — A unified AI-powered workspace platform with FastAPI backend, React frontend, PostgreSQL with pgvector, and comprehensive CI/CD, monitoring, and deployment automation.
 
-[![CI](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/ci.yml/badge.svg)](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/ci.yml)
-[![CD](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/cd.yml/badge.svg)](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/cd.yml)
-[![Security](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/security.yml/badge.svg)](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/security.yml)
-[![Docker](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/docker.yml/badge.svg)](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/docker.yml)
-
----
-
-## 📋 Table of Contents
-
-- [Overview](#overview)
-- [Architecture](#architecture)
-- [Quick Start](#quick-start)
-- [Services](#services)
-- [Configuration](#configuration)
-- [Development](#development)
-- [Deployment](#deployment)
-- [Monitoring & Observability](#monitoring--observability)
-- [Security](#security)
-- [Backup & Restore](#backup--restore)
-- [Documentation](#documentation)
-- [Contact](#contact)
+![CI](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/ci.yml/badge.svg)
+![CD](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/cd.yml/badge.svg)
+![Security](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/security.yml/badge.svg)
+![Docker](https://github.com/Dhananjayrv/NexaAI-Workspace/actions/workflows/docker.yml/badge.svg)
 
 ---
 
@@ -50,32 +33,79 @@ This repository contains the **complete DevOps infrastructure** for NexaAI Works
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-                        NEXAAI WORKSPACE
-└─────────────────────────────────────────────────────────────────┘
-                                    │
-                    ┌───────────────┼───────────────┐
-                    ▼               ▼               ▼
-            ┌─────────────┐ ┌─────────────┐ ┌─────────────┐
-            │   Caddy     │ │  Traefik    │ │  Nginx      │
-            │  (Dev)      │ │  (Prod)     │ │  (Frontend) │
-            └──────┬──────┘ └──────┬──────┘ └──────┬──────┘
-                   │               │               │
-         ┌─────────┴─────────┐     │     ┌────────┴────────┐
-         ▼                   ▼     ▼     ▼                 ▼
-    ┌─────────┐         ┌─────────┐             ┌─────────────┐
-    │ Frontend│         │ Backend │             │  MinIO      │
-    │ (React) │◄───────▶│(FastAPI)│◄────────────▶│  (Storage)  │
-    └────┬────┘         └────┬────┘             └──────┬──────┘
-         │                   │                        │
-    ┌────┴────┐         ┌────┴────┐            ┌─────┴─────┐
-    │         │         │         │            │           │
-    ▼         ▼         ▼         ▼            ▼           ▼
-┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐
-│Postgres│ │ Redis  │ │ Ollama │ │Celery  │ │Promethe│ │ Grafana│
-│+pgvector│ │        │ │(LLM)   │ │Workers │ │us      │ │        │
-└────────┘ └────────┘ └────────┘ └────────┘ └────────┘ └────────┘
+```mermaid
+graph TB
+    subgraph Ingress["🌐 Ingress Layer"]
+        Caddy["🔒 Caddy (Dev)\nAuto HTTPS · TLS Termination"]
+        Traefik["🚦 Traefik (Prod)\nLet's Encrypt · mTLS · Dashboard"]
+        Nginx["🖥️ Nginx (Frontend)\nStatic Assets · SPA Routing"]
+    end
+
+    subgraph AppLayer["⚙️ Application Layer"]
+        Frontend["🎨 Frontend\nReact 19 · Vite · TypeScript\nTanStack Router · shadcn/ui"]
+        Backend["🔧 Backend\nFastAPI · Python 3.12 · uv\nSQLAlchemy 2.0 · Alembic"]
+    end
+
+    subgraph DataLayer["💾 Data Layer"]
+        Postgres[("PostgreSQL 16 + pgvector\n19 Models · RLS")]
+        Redis[("Redis 7\nCache · Sessions · Celery Broker")]
+        MinIO[("MinIO\nS3-Compatible Object Storage")]
+        Ollama[("Ollama\nLocal LLM Inference")]
+    end
+
+    subgraph AsyncLayer["⚡ Async Layer"]
+        Celery["👷 Celery Workers\nBackground Jobs"]
+        Flower["🌻 Flower\nCelery Monitoring"]
+    end
+
+    subgraph Monitoring["📊 Monitoring (Production)"]
+        Prometheus["📈 Prometheus\nMetrics Collection"]
+        Grafana["📊 Grafana\nDashboards & Visualization"]
+        Loki["📝 Loki\nLog Aggregation"]
+        Alertmanager["🚨 Alertmanager\nAlert Routing"]
+        TraefikDash["🌐 Traefik Dashboard"]
+    end
+
+    %% Connections
+    Caddy --> Frontend
+    Caddy --> Backend
+    Traefik --> Frontend
+    Traefik --> Backend
+    Nginx --> Frontend
+
+    Frontend --> Backend
+    Backend --> Frontend
+
+    Backend --> Postgres
+    Backend --> Redis
+    Backend --> MinIO
+    Backend --> Ollama
+
+    Backend --> Celery
+    Celery --> Flower
+
+    Prometheus --> Backend
+    Prometheus --> Frontend
+    Prometheus --> Postgres
+    Prometheus --> Redis
+    Prometheus --> Celery
+
+    Grafana --> Prometheus
+    Loki --> Backend
+    Alertmanager --> Prometheus
+    TraefikDash --> Traefik
+
+    classDef ingress fill:#0f172a,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef app fill:#0f172a,stroke:#f97316,stroke-width:2px,color:#f8fafc;
+    classDef data fill:#0f172a,stroke:#22c55e,stroke-width:2px,color:#f8fafc;
+    classDef async fill:#0f172a,stroke:#a855f7,stroke-width:2px,color:#f8fafc;
+    classDef monitor fill:#0f172a,stroke:#ec4899,stroke-width:2px,color:#f8fafc;
+
+    class Caddy,Traefik,Nginx ingress;
+    class Frontend,Backend app;
+    class Postgres,Redis,MinIO,Ollama data;
+    class Celery,Flower async;
+    class Prometheus,Grafana,Loki,Alertmanager,TraefikDash monitor;
 ```
 
 ---
@@ -275,6 +305,46 @@ Both backend and frontend support hot reload via Docker Compose `develop.watch`:
 
 ## Deployment
 
+```mermaid
+flowchart LR
+    subgraph Staging["🚀 Staging Deployment"]
+        PushMain["Push to main"]
+        GHSecrets["Configure GitHub Secrets\nSTAGING_HOST, STAGING_USER, STAGING_SSH_KEY"]
+        AutoDeploy["Auto-Deploy via CD Workflow"]
+    end
+
+    subgraph Production["🏭 Production Deployment"]
+        Manual["Manual Trigger\nvia GitHub Actions"]
+        ProdSecrets["Configure GitHub Secrets\nPRODUCTION_HOST, PRODUCTION_USER, PRODUCTION_SSH_KEY\n+ All Production Env Vars"]
+        WorkflowRun["gh workflow run cd.yml -f environment=production"]
+    end
+
+    subgraph ManualDeploy["🔧 Manual Deployment"]
+        Clone["git clone ... /opt/nexaai-production"]
+        Config["cp .env.example .env.production\nvim .env.production"]
+        Deploy["docker compose -f docker-compose.prod.yml pull\nmigrate → up -d"]
+    end
+
+    subgraph ZeroDowntime["⚡ Zero-Downtime"]
+        Rolling["Rolling Updates\nparallelism: 1 · delay: 10s\norder: start-first"]
+    end
+
+    PushMain --> GHSecrets --> AutoDeploy
+    Manual --> ProdSecrets --> WorkflowRun
+    ManualDeploy --> Clone --> Config --> Deploy
+    Deploy --> ZeroDowntime
+
+    classDef staging fill:#0f172a,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef prod fill:#0f172a,stroke:#ef4444,stroke-width:2px,color:#f8fafc;
+    classDef manual fill:#0f172a,stroke:#f97316,stroke-width:2px,color:#f8fafc;
+    classDef zero fill:#0f172a,stroke:#22c55e,stroke-width:2px,color:#f8fafc;
+
+    class PushMain,GHSecrets,AutoDeploy staging;
+    class Manual,ProdSecrets,WorkflowRun prod;
+    class Clone,Config,Deploy manual;
+    class Rolling zero;
+```
+
 ### Staging Deployment
 
 Automatic on push to `main`:
@@ -335,10 +405,10 @@ deploy:
 
 Pre-configured dashboards in `grafana/dashboards/`:
 
-- **API Dashboard** - Request rates, latency, errors
-- **Database Dashboard** - Connections, cache hit ratio, query performance
-- **AI/ML Dashboard** - LLM usage, token costs, latency
-- **Business Dashboard** - Users, revenue, engagement
+- **API Dashboard** — Request rates, latency, errors
+- **Database Dashboard** — Connections, cache hit ratio, query performance
+- **AI/ML Dashboard** — LLM usage, token costs, latency
+- **Business Dashboard** — Users, revenue, engagement
 
 ### Access
 
@@ -385,10 +455,12 @@ Loki collects logs from all services:
 
 Alertmanager routes alerts:
 
-- **Critical** → PagerDuty, Slack #alerts-critical, Email
-- **Warning** → Slack #alerts-warning, Email
-- **AI/ML** → Slack #alerts-ai
-- **Database** → Slack #alerts-database
+| Severity | Channels |
+|----------|----------|
+| **Critical** | PagerDuty, Slack #alerts-critical, Email |
+| **Warning** | Slack #alerts-warning, Email |
+| **AI/ML** | Slack #alerts-ai |
+| **Database** | Slack #alerts-database |
 
 ---
 
@@ -448,6 +520,41 @@ trivy image nexaai-backend:latest
 ---
 
 ## Backup & Restore
+
+```mermaid
+flowchart LR
+    subgraph Automated["🤖 Automated Backups"]
+        PG["PostgreSQL\nDaily pg_dump + WAL Archiving"]
+        Redis["Redis\nDaily RDB + AOF"]
+        MinIO["MinIO\nDaily mc mirror"]
+        Config["Config\nGit + Sealed Secrets"]
+    end
+
+    subgraph Retention["📦 Retention Tiers"]
+        Hot["Hot\nSSD · 7 days"]
+        Warm["Warm\nHDD · 30 days"]
+        Cold["Cold\nGlacier · 1 year"]
+        Frozen["Frozen\nDeep Archive · 7 years"]
+    end
+
+    subgraph Manual["🔧 Manual Commands"]
+        Backup["make backup"]
+        Restore["make restore DATE=20240115_020000"]
+        FullRestore["make full-restore DATE=20240115_020000"]
+        Verify["make verify"]
+    end
+
+    Automated --> Retention
+    Retention --> Manual
+
+    classDef auto fill:#0f172a,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
+    classDef retention fill:#0f172a,stroke:#f97316,stroke-width:2px,color:#f8fafc;
+    classDef manual fill:#0f172a,stroke:#22c55e,stroke-width:2px,color:#f8fafc;
+
+    class PG,Redis,MinIO,Config auto;
+    class Hot,Warm,Cold,Frozen retention;
+    class Backup,Restore,FullRestore,Verify manual;
+```
 
 ### Automated Backups
 
@@ -580,5 +687,5 @@ For issues, questions, or contributions:
 
 ---
 
-*Built with ❤️ by Dhananjay Kumar Singh*
+*Built with ❤️ by Dhananjay Kumar Singh*  
 *Last updated: 2024*
