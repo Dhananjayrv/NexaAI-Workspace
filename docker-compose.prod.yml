@@ -8,7 +8,7 @@
 services:
   # Reverse Proxy with Caddy (Automatic HTTPS via Let's Encrypt)
   caddy:
-    image: caddy:2.8-alpine
+    image: caddy:2.11-alpine
     container_name: nexaai-caddy-prod
     ports:
       - "80:80"
@@ -497,7 +497,7 @@ services:
 
   # Prometheus for metrics (Internal only)
   prometheus:
-    image: prom/prometheus:v2.52.0
+    image: prom/prometheus:v3.16.0
     container_name: nexaai-prometheus-prod
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
@@ -530,7 +530,7 @@ services:
 
   # Grafana for dashboards (Internal only)
   grafana:
-    image: grafana/grafana:10.4.0
+    image: grafana/grafana:13.3.2
     container_name: nexaai-grafana-prod
     environment:
       - GF_SECURITY_ADMIN_USER=${GRAFANA_USER}
@@ -566,7 +566,7 @@ services:
 
   # Loki for log aggregation
   loki:
-    image: grafana/loki:2.9.0
+    image: grafana/loki:3.7.11
     container_name: nexaai-loki-prod
     command: -config.file=/etc/loki/local-config.yaml
     volumes:
@@ -595,7 +595,7 @@ services:
 
   # Promtail for log shipping
   promtail:
-    image: grafana/promtail:2.9.0
+    image: grafana/promtail:3.6.8
     container_name: nexaai-promtail-prod
     command: -config.file=/etc/promtail/config.yml
     volumes:
@@ -628,7 +628,7 @@ services:
 
   # Alertmanager for alerts
   alertmanager:
-    image: prom/alertmanager:v0.26.0
+    image: prom/alertmanager:v0.35.1
     container_name: nexaai-alertmanager-prod
     command:
       - '--config.file=/etc/alertmanager/config.yml'
