@@ -1,0 +1,723 @@
+# ==============================================================================
+# Production Docker Compose for NexaAI Workspace (Hardened)
+# ==============================================================================
+# Usage: docker-compose -f docker-compose.prod.yml up -d
+# Requires: .env.production file with all secrets
+# ==============================================================================
+
+services:
+  # Reverse Proxy with Caddy (Automatic HTTPS via Let's Encrypt)
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: nexaai-caddy-prod
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"  # HTTP/3
+    volumes:
+      - ./Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - nexaai-frontend
+      - nexaai-backend
+    healthcheck:
+      test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    environment:
+      - DOMAIN=${DOMAIN}
+      - ACME_EMAIL=${ACME_EMAIL}
+    # Security hardening
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache
+      - /var/run
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+
+  # PostgreSQL with pgvector (Hardened)
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: nexaai-db-prod
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password
+      - POSTGRES_DB=${POSTGRES_DB}
+    volumes:
+      - nexaai-db-data-prod:/var/lib/postgresql/data
+      - ./init-scripts:/docker-entrypoint-initdb.d:ro
+    networks:
+      - nexaai-backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    # Security hardening
+    read_only: false  # Database needs write access
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    user: "999:999"  # postgres user
+    deploy:
+      resources:
+        limits:
+          cpus: '4'
+          memory: 4G
+        reservations:
+          cpus: '1'
+          memory: 1G
+    # Secrets
+    secrets:
+      - postgres_password
+
+  # PgBouncer for connection pooling
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    container_name: nexaai-pgbouncer-prod
+    environment:
+      - DATABASES_HOST=db
+      - DATABASES_PORT=5432
+      - DATABASES_DBNAME=${POSTGRES_DB}
+      - DATABASES_USER=${POSTGRES_USER}
+      - DATABASES_PASSWORD_FILE=/run/secrets/postgres_password
+      - POOL_MODE=transaction
+      - MAX_CLIENT_CONN=1000
+      - DEFAULT_POOL_SIZE=25
+      - MIN_POOL_SIZE=5
+      - RESERVE_POOL_SIZE=5
+      - RESERVE_POOL_TIMEOUT=5
+    networks:
+      - nexaai-backend
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "localhost", "-p", "6432", "-U", "${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    # Security hardening
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/pgbouncer
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    secrets:
+      - postgres_password
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+
+  # Redis for caching, sessions, and Celery broker (Hardened)
+  redis:
+    image: redis:7-alpine
+    container_name: nexaai-redis-prod
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD}
+    volumes:
+      - nexaai-redis-data-prod:/data
+    networks:
+      - nexaai-backend
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    # Security hardening
+    read_only: false
+    tmpfs:
+      - /tmp
+      - /var/run/redis
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    user: "999:999"  # redis user
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+  # MinIO for S3-compatible object storage (Hardened)
+  minio:
+    image: minio/minio:latest
+    container_name: nexaai-minio-prod
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"   # API
+    volumes:
+      - nexaai-minio-data-prod:/data
+    environment:
+      - MINIO_ROOT_USER_FILE=/run/secrets/minio_root_user
+      - MINIO_ROOT_PASSWORD_FILE=/run/secrets/minio_root_password
+    networks:
+      - nexaai-backend
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    # Security hardening
+    read_only: false
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    secrets:
+      - minio_root_user
+      - minio_root_password
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  # Ollama for local LLM inference (optional, resource intensive)
+  ollama:
+    image: ollama/ollama:latest
+    container_name: nexaai-ollama-prod
+    volumes:
+      - nexaai-ollama-data-prod:/root/.ollama
+    networks:
+      - nexaai-backend
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    # Security hardening
+    read_only: false
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    deploy:
+      resources:
+        limits:
+          cpus: '8'
+          memory: 16G
+        reservations:
+          cpus: '2'
+          memory: 4G
+    # GPU support (uncomment if GPU available)
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+  # Backend API (FastAPI) - Hardened Production
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: production
+      args:
+        BUILD_VERSION: ${BUILD_VERSION:-latest}
+        BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
+    container_name: nexaai-backend-prod
+    environment:
+      - FASTAPI_ENV=production
+      - PROJECT_NAME=${PROJECT_NAME}
+      - SECRET_KEY_FILE=/run/secrets/secret_key
+      - FIRST_SUPERUSER=${FIRST_SUPERUSER}
+      - FIRST_SUPERUSER_PASSWORD_FILE=/run/secrets/superuser_password
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pgbouncer:6432/${POSTGRES_DB}
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY_FILE=/run/secrets/minio_root_user
+      - MINIO_SECRET_KEY_FILE=/run/secrets/minio_root_password
+      - MINIO_BUCKET=${MINIO_BUCKET}
+      - MINIO_SECURE=false
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_TLS=${SMTP_TLS}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASSWORD_FILE=/run/secrets/smtp_password
+      - EMAILS_FROM_EMAIL=${EMAILS_FROM_EMAIL}
+      - CORS_ORIGINS=["https://${DOMAIN}"]
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - LLM_MODEL=${LLM_MODEL}
+      - SENTRY_DSN=${SENTRY_DSN}
+      - LOG_LEVEL=INFO
+      - LOG_FORMAT=json
+      - PYTHONPATH=/app
+      # Security settings
+      - API_KEY_PEPPER_FILE=/run/secrets/api_key_pepper
+      - ENCRYPTION_PEPPER_FILE=/run/secrets/encryption_pepper
+      - CSP_REPORT_URI=https://${DOMAIN}/api/v1/security/csp-report
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
+    networks:
+      - nexaai-backend
+    # Security hardening
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache
+      - /app/.venv
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    secrets:
+      - secret_key
+      - superuser_password
+      - smtp_password
+      - minio_root_user
+      - minio_root_password
+      - api_key_pepper
+      - encryption_pepper
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+      replicas: 2
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+
+  # Frontend (React + Vite + Nginx) - Hardened Production
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      target: production
+      args:
+        BUILD_VERSION: ${BUILD_VERSION:-latest}
+        BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
+        VITE_API_URL: https://${DOMAIN}
+        VITE_WS_URL: wss://${DOMAIN}
+    container_name: nexaai-frontend-prod
+    networks:
+      - nexaai-frontend
+    # Security hardening
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
+      - /var/log/nginx
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    user: "101:101"  # nginx user
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+      replicas: 2
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+
+  # Celery Worker for background jobs (Hardened)
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.worker
+      target: production
+      args:
+        BUILD_VERSION: ${BUILD_VERSION:-latest}
+        BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
+    container_name: nexaai-worker-prod
+    environment:
+      - FASTAPI_ENV=production
+      - PROJECT_NAME=${PROJECT_NAME}
+      - SECRET_KEY_FILE=/run/secrets/secret_key
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pgbouncer:6432/${POSTGRES_DB}
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY_FILE=/run/secrets/minio_root_user
+      - MINIO_SECRET_KEY_FILE=/run/secrets/minio_root_password
+      - MINIO_BUCKET=${MINIO_BUCKET}
+      - MINIO_SECURE=false
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - LLM_MODEL=${LLM_MODEL}
+      - LOG_LEVEL=INFO
+      - LOG_FORMAT=json
+      - PYTHONPATH=/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
+    networks:
+      - nexaai-backend
+    # Security hardening
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache
+      - /app/.venv
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    secrets:
+      - secret_key
+      - minio_root_user
+      - minio_root_password
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+      replicas: 2
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+
+  # Flower for Celery monitoring (Internal only)
+  flower:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.worker
+      target: production
+      args:
+        BUILD_VERSION: ${BUILD_VERSION:-latest}
+        BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
+    container_name: nexaai-flower-prod
+    command: celery -A app.core.celery_app flower --port=5555 --basic_auth=${FLOWER_USER}:${FLOWER_PASSWORD}
+    environment:
+      - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD}@redis:6379/0
+    networks:
+      - nexaai-backend
+    depends_on:
+      - redis
+    # Security hardening
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+
+  # Prometheus for metrics (Internal only)
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    container_name: nexaai-prometheus-prod
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - nexaai-monitoring
+    # Security hardening
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /prometheus
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65534:65534"  # nobody user
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+  # Grafana for dashboards (Internal only)
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: nexaai-grafana-prod
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER}
+      - GF_SECURITY_ADMIN_PASSWORD_FILE=/run/secrets/grafana_password
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+    networks:
+      - nexaai-monitoring
+    depends_on:
+      - prometheus
+    # Security hardening
+    read_only: false
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "472:472"  # grafana user
+    secrets:
+      - grafana_password
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+
+  # Loki for log aggregation
+  loki:
+    image: grafana/loki:2.9.0
+    container_name: nexaai-loki-prod
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - ./loki/config.yml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
+    networks:
+      - nexaai-monitoring
+    # Security hardening
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /loki
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "10001:10001"
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+  # Promtail for log shipping
+  promtail:
+    image: grafana/promtail:2.9.0
+    container_name: nexaai-promtail-prod
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./loki/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/log:/var/log:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    networks:
+      - nexaai-monitoring
+    depends_on:
+      - loki
+    # Security hardening
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - SYSLOG
+    security_opt:
+      - no-new-privileges:true
+    user: "root"  # Needs root for log access
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+
+  # Alertmanager for alerts
+  alertmanager:
+    image: prom/alertmanager:v0.26.0
+    container_name: nexaai-alertmanager-prod
+    command:
+      - '--config.file=/etc/alertmanager/config.yml'
+      - '--storage.path=/alertmanager'
+    volumes:
+      - ./alertmanager/config.yml:/etc/alertmanager/config.yml:ro
+      - alertmanager-data:/alertmanager
+    networks:
+      - nexaai-monitoring
+    # Security hardening
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /alertmanager
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65534:65534"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+        reservations:
+          cpus: '0.1'
+          memory: 32M
+
+networks:
+  # Frontend network (exposed to internet via Caddy)
+  nexaai-frontend:
+    driver: bridge
+    name: nexaai-frontend-prod
+    internal: false
+
+  # Backend network (internal only)
+  nexaai-backend:
+    driver: bridge
+    name: nexaai-backend-prod
+    internal: true
+
+  # Monitoring network (internal only)
+  nexaai-monitoring:
+    driver: bridge
+    name: nexaai-monitoring-prod
+    internal: true
+
+volumes:
+  nexaai-db-data-prod:
+    name: nexaai-db-data-prod
+  nexaai-redis-data-prod:
+    name: nexaai-redis-data-prod
+  nexaai-minio-data-prod:
+    name: nexaai-minio-data-prod
+  nexaai-ollama-data-prod:
+    name: nexaai-ollama-data-prod
+  caddy-data:
+    name: nexaai-caddy-data-prod
+  caddy-config:
+    name: nexaai-caddy-config-prod
+  prometheus-data:
+    name: nexaai-prometheus-data-prod
+  grafana-data:
+    name: nexaai-grafana-data-prod
+  loki-data:
+    name: nexaai-loki-data-prod
+  alertmanager-data:
+    name: nexaai-alertmanager-data-prod
+
+secrets:
+  # All secrets should be created externally:
+  # docker secret create postgres_password /path/to/postgres_password.txt
+  postgres_password:
+    external: true
+  secret_key:
+    external: true
+  superuser_password:
+    external: true
+  smtp_password:
+    external: true
+  minio_root_user:
+    external: true
+  minio_root_password:
+    external: true
+  api_key_pepper:
+    external: true
+  encryption_pepper:
+    external: true
+  grafana_password:
+    external: true
+  # redis_password:
+  #   external: true  # Passed via env var for redis command

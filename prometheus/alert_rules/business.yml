@@ -1,0 +1,356 @@
+# ==============================================================================
+# Prometheus Alert Rules - Business Metrics Alerts
+# ==============================================================================
+# ==============================================================================
+
+groups:
+  - name: user-metrics
+    interval: 300s
+    rules:
+      # User growth
+      - alert: UserGrowthStalled
+        expr: |
+          increase(users_total[24h]) < 1
+        for: 1h
+        labels:
+          severity: info
+          component: business
+        annotations:
+          summary: "User growth stalled"
+          description: "No new users registered in the last 24 hours."
+
+      - alert: UserGrowthDeclining
+        expr: |
+          increase(users_total[24h]) < increase(users_total[48h]) * 0.5
+        for: 1h
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "User growth declining"
+          description: "New user registrations dropped by more than 50% compared to previous period."
+
+      # Active users
+      - alert: DailyActiveUsersDrop
+        expr: |
+          active_users_1d < active_users_1d offset 1d * 0.7
+        for: 30m
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "Daily active users dropped significantly"
+          description: "DAU dropped by more than 30% compared to yesterday."
+
+      - alert: WeeklyActiveUsersDrop
+        expr: |
+          active_users_7d < active_users_7d offset 7d * 0.8
+        for: 1h
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "Weekly active users dropped"
+          description: "WAU dropped by more than 20% compared to last week."
+
+      - alert: MonthlyActiveUsersDrop
+        expr: |
+          active_users_30d < active_users_30d offset 30d * 0.85
+        for: 2h
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "Monthly active users dropped"
+          description: "MAU dropped by more than 15% compared to last month."
+
+      # Retention
+      - alert: LowRetentionRate
+        expr: |
+          (active_users_30d / users_total) < 0.2
+        for: 1h
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "Low 30-day retention rate"
+          description: "30-day retention rate is below 20%."
+
+      - alert: CriticalRetentionRate
+        expr: |
+          (active_users_30d / users_total) < 0.1
+        for: 1h
+        labels:
+          severity: critical
+          component: business
+        annotations:
+          summary: "Critical retention rate"
+          description: "30-day retention rate is below 10%. Immediate investigation needed."
+
+  - name: engagement-metrics
+    interval: 300s
+    rules:
+      # Message volume
+      - alert: MessageVolumeDrop
+        expr: |
+          increase(messages_total[1h]) < increase(messages_total[1h] offset 24h) * 0.5
+        for: 30m
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "Message volume dropped significantly"
+          description: "Message volume dropped by more than 50% compared to same time yesterday."
+
+      - alert: NoMessagesInPeriod
+        expr: |
+          increase(messages_total[30m]) == 0
+        for: 30m
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "No messages in 30 minutes"
+          description: "No messages sent in the last 30 minutes. Possible service issue."
+
+      # Conversation engagement
+      - alert: LowConversationEngagement
+        expr: |
+          (increase(messages_total[24h]) / increase(conversations_total[24h])) < 3
+        for: 1h
+        labels:
+          severity: info
+          component: business
+        annotations:
+          summary: "Low conversation engagement"
+          description: "Average messages per conversation is below 3 in the last 24 hours."
+
+      # File uploads
+      - alert: FileUploadVolumeDrop
+        expr: |
+          increase(files_uploaded_total[24h]) < increase(files_uploaded_total[24h] offset 24h) * 0.5
+        for: 1h
+        labels:
+          severity: info
+          component: business
+        annotations:
+          summary: "File upload volume dropped"
+          description: "File upload volume dropped by more than 50% compared to previous day."
+
+      - alert: HighFileUploadFailureRate
+        expr: |
+          sum(rate(files_uploaded_total{status="error"}[5m]))
+          /
+          sum(rate(files_uploaded_total[5m]))
+          > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "High file upload failure rate"
+          description: "File upload failure rate above 10%."
+
+  - name: revenue-metrics
+    interval: 300s
+    rules:
+      # Revenue drops
+      - alert: DailyRevenueDrop
+        expr: |
+          increase(billing_revenue_usd_total[24h]) < increase(billing_revenue_usd_total[24h] offset 24h) * 0.7
+        for: 1h
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "Daily revenue dropped significantly"
+          description: "Daily revenue dropped by more than 30% compared to yesterday."
+
+      - alert: WeeklyRevenueDrop
+        expr: |
+          increase(billing_revenue_usd_total[7d]) < increase(billing_revenue_usd_total[7d] offset 7d) * 0.8
+        for: 2h
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "Weekly revenue dropped"
+          description: "Weekly revenue dropped by more than 20% compared to last week."
+
+      - alert: MonthlyRevenueDrop
+        expr: |
+          increase(billing_revenue_usd_total[30d]) < increase(billing_revenue_usd_total[30d] offset 30d) * 0.85
+        for: 4h
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "Monthly revenue dropped"
+          description: "Monthly revenue dropped by more than 15% compared to last month."
+
+      # ARPU
+      - alert: ARPUDeclining
+        expr: |
+          (billing_revenue_usd_total / users_total) < (billing_revenue_usd_total offset 7d / users_total offset 7d) * 0.9
+        for: 1h
+        labels:
+          severity: info
+          component: business
+        annotations:
+          summary: "ARPU declining"
+          description: "Average revenue per user dropped by more than 10% compared to last week."
+
+      # Churn indicators
+      - alert: HighChurnRate
+        expr: |
+          increase(subscriptions_cancelled_total[24h]) / subscriptions_active > 0.05
+        for: 1h
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "High subscription churn rate"
+          description: "Daily churn rate exceeds 5% of active subscriptions."
+
+      - alert: CriticalChurnRate
+        expr: |
+          increase(subscriptions_cancelled_total[24h]) / subscriptions_active > 0.10
+        for: 30m
+        labels:
+          severity: critical
+          component: business
+        annotations:
+          summary: "Critical subscription churn rate"
+          description: "Daily churn rate exceeds 10% of active subscriptions. Immediate action needed."
+
+      # Payment failures
+      - alert: HighPaymentFailureRate
+        expr: |
+          sum(rate(billing_payments_total{status="failed"}[5m]))
+          /
+          sum(rate(billing_payments_total[5m]))
+          > 0.10
+        for: 10m
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "High payment failure rate"
+          description: "Payment failure rate above 10%. Check Stripe/webhook integration."
+
+      - alert: CriticalPaymentFailureRate
+        expr: |
+          sum(rate(billing_payments_total{status="failed"}[5m]))
+          /
+          sum(rate(billing_payments_total[5m]))
+          > 0.25
+        for: 5m
+        labels:
+          severity: critical
+          component: business
+        annotations:
+          summary: "Critical payment failure rate"
+          description: "Payment failure rate above 25%. Payment processing may be broken."
+
+  - name: api-usage-metrics
+    interval: 300s
+    rules:
+      # API usage anomalies
+      - alert: APIUsageSpike
+        expr: |
+          sum(rate(api_calls_total[5m])) > sum(rate(api_calls_total[5m] offset 1h)) * 3
+        for: 10m
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "API usage spike detected"
+          description: "API call rate tripled compared to 1 hour ago. Possible bot activity or new integration."
+
+      - alert: APIUsageDrop
+        expr: |
+          sum(rate(api_calls_total[5m])) < sum(rate(api_calls_total[5m] offset 24h)) * 0.5
+        for: 30m
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "API usage dropped significantly"
+          description: "API call rate dropped by more than 50% compared to same time yesterday."
+
+      # Specific endpoint anomalies
+      - alert: AuthEndpointHighFailureRate
+        expr: |
+          sum(rate(api_calls_total{endpoint=~"/api/v1/auth/.*",status=~"5.."}[5m]))
+          /
+          sum(rate(api_calls_total{endpoint=~"/api/v1/auth/.*"}[5m]))
+          > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "High auth endpoint failure rate"
+          description: "Authentication endpoint 5xx error rate above 10%."
+
+      - alert: WebhookDeliveryFailures
+        expr: |
+          sum(rate(webhook_events_total{status="failed"}[5m]))
+          /
+          sum(rate(webhook_events_total[5m]))
+          > 0.20
+        for: 10m
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "High webhook delivery failure rate"
+          description: "Webhook delivery failure rate above 20%. Check endpoint availability."
+
+  - name: storage-metrics
+    interval: 300s
+    rules:
+      # Storage capacity
+      - alert: StorageUsageHigh
+        expr: |
+          (sum(storage_used_bytes) / sum(storage_limit_bytes)) * 100 > 80
+        for: 1h
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "Storage usage high"
+          description: "Total storage usage is above 80% of capacity."
+
+      - alert: StorageUsageCritical
+        expr: |
+          (sum(storage_used_bytes) / sum(storage_limit_bytes)) * 100 > 95
+        for: 30m
+        labels:
+          severity: critical
+          component: business
+        annotations:
+          summary: "Storage usage critical"
+          description: "Total storage usage is above 95% of capacity. Immediate cleanup or expansion needed."
+
+      - alert: StorageGrowthRateHigh
+        expr: |
+          increase(storage_used_bytes[24h]) > 10737418240  # 10GB/day
+        for: 1h
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "Storage growing rapidly"
+          description: "Storage usage increased by more than 10GB in the last 24 hours."
+
+      - alert: UserStorageQuotaExceeded
+        expr: |
+          storage_used_bytes / storage_limit_bytes > 1
+        for: 5m
+        labels:
+          severity: warning
+          component: business
+        annotations:
+          summary: "User storage quota exceeded"
+          description: "User {{ $labels.user_id }} has exceeded their storage quota."

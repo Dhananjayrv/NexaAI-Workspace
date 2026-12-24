@@ -1,0 +1,423 @@
+# ==============================================================================
+# Traefik Dynamic Configuration for NexaAI Workspace (Production)
+# ==============================================================================
+# Middlewares, TLS options, and advanced routing rules
+# ==============================================================================
+
+# HTTP Middlewares
+http:
+  middlewares:
+    # Security headers
+    security-headers:
+      headers:
+        customResponseHeaders:
+          X-Frame-Options: "SAMEORIGIN"
+          X-Content-Type-Options: "nosniff"
+          X-XSS-Protection: "1; mode=block"
+          Referrer-Policy: "strict-origin-when-cross-origin"
+          Permissions-Policy: "geolocation=(), microphone=(), camera=()"
+        customRequestHeaders:
+          X-Forwarded-Proto: "https"
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        contentSecurityPolicy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' wss: https:; frame-ancestors 'self';"
+        featurePolicy: "geolocation 'none'; microphone 'none'; camera 'none'"
+
+    # Rate limiting for API
+    api-rate-limit:
+      rateLimit:
+        average: 100
+        burst: 200
+        period: 1m
+        sourceCriterion:
+          ipStrategy:
+            depth: 0
+            excludedIPs:
+              - "10.0.0.0/8"
+              - "172.16.0.0/12"
+              - "192.168.0.0/16"
+
+    # Stricter rate limiting for auth endpoints
+    auth-rate-limit:
+      rateLimit:
+        average: 10
+        burst: 20
+        period: 1m
+        sourceCriterion:
+          ipStrategy:
+            depth: 0
+
+    # Rate limiting for file uploads
+    upload-rate-limit:
+      rateLimit:
+        average: 5
+        burst: 10
+        period: 1m
+        sourceCriterion:
+          ipStrategy:
+            depth: 0
+
+    # Compression
+    compress:
+      compress: true
+
+    # Redirect HTTP to HTTPS (redundant with entrypoint config but explicit)
+    redirect-to-https:
+      redirectScheme:
+        scheme: https
+        permanent: true
+
+    # Strip API prefix
+    strip-api-prefix:
+      stripPrefix:
+        prefixes:
+          - "/api"
+
+    # Add request ID
+    add-request-id:
+      plugin:
+        request-id:
+          headerName: "X-Request-ID"
+
+    # CORS for API
+    cors-api:
+      headers:
+        accessControlAllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+        accessControlAllowHeaders:
+          - Authorization
+          - Content-Type
+          - X-Requested-With
+          - Accept
+          - Origin
+        accessControlAllowOriginList:
+          - "https://${DOMAIN}"
+        accessControlAllowCredentials: true
+        accessControlMaxAge: 3600
+
+    # Buffering for large responses
+    buffering:
+      buffering:
+        maxRequestBodyBytes: 10485760
+        maxResponseBodyBytes: 10485760
+        memRequestBodyBytes: 1048576
+        memResponseBodyBytes: 1048576
+        retryExpression: "IsNetworkError() && Attempts() < 3"
+
+    # Circuit breaker
+    circuit-breaker:
+      circuitBreaker:
+        expression: "LatencyAtQuantileMS(50.0) > 1000"
+        fallback: "fallback-service"
+
+    # Retry
+    retry:
+      retry:
+        attempts: 3
+        initialInterval: 100ms
+
+    # IP Whitelist (for admin endpoints)
+    ip-whitelist:
+      ipWhiteList:
+        sourceRange:
+          - "10.0.0.0/8"
+          - "172.16.0.0/12"
+          - "192.168.0.0/16"
+          - "127.0.0.1/32"
+
+  routers:
+    # API Router
+    api-router:
+      rule: "Host(`${DOMAIN}`) && PathPrefix(`/api`)"
+      entryPoints:
+        - websecure
+      service: api-service
+      middlewares:
+        - security-headers@file
+        - cors-api@file
+        - api-rate-limit@file
+        - compress@file
+      tls:
+        certResolver: le
+        options: default@file
+
+    # Health check router (no rate limit)
+    health-router:
+      rule: "Host(`${DOMAIN}`) && PathPrefix(`/health`)"
+      entryPoints:
+        - websecure
+      service: api-service
+      middlewares:
+        - security-headers@file
+        - compress@file
+      tls:
+        certResolver: le
+
+    # Auth router (stricter rate limit)
+    auth-router:
+      rule: "Host(`${DOMAIN}`) && PathPrefix(`/api/v1/auth`)"
+      entryPoints:
+        - websecure
+      service: api-service
+      middlewares:
+        - security-headers@file
+        - cors-api@file
+        - auth-rate-limit@file
+        - compress@file
+      tls:
+        certResolver: le
+
+    # Upload router (stricter rate limit)
+    upload-router:
+      rule: "Host(`${DOMAIN}`) && PathPrefix(`/api/v1/files`)"
+      entryPoints:
+        - websecure
+      service: api-service
+      middlewares:
+        - security-headers@file
+        - cors-api@file
+        - upload-rate-limit@file
+        - compress@file
+      tls:
+        certResolver: le
+
+    # WebSocket router
+    ws-router:
+      rule: "Host(`${DOMAIN}`) && PathPrefix(`/ws`)"
+      entryPoints:
+        - websecure
+      service: api-service
+      middlewares:
+        - security-headers@file
+      tls:
+        certResolver: le
+
+    # SSE router
+    sse-router:
+      rule: "Host(`${DOMAIN}`) && PathPrefix(`/sse`)"
+      entryPoints:
+        - websecure
+      service: api-service
+      middlewares:
+        - security-headers@file
+      tls:
+        certResolver: le
+
+    # Frontend router (SPA)
+    frontend-router:
+      rule: "Host(`${DOMAIN}`)"
+      entryPoints:
+        - websecure
+      service: frontend-service
+      middlewares:
+        - security-headers@file
+        - compress@file
+      tls:
+        certResolver: le
+
+    # Traefik Dashboard
+    traefik-dashboard:
+      rule: "Host(`traefik.${DOMAIN}`)"
+      entryPoints:
+        - websecure
+      service: api@internal
+      middlewares:
+        - security-headers@file
+        - traefik-auth@file
+      tls:
+        certResolver: le
+
+    # Grafana
+    grafana-router:
+      rule: "Host(`grafana.${DOMAIN}`)"
+      entryPoints:
+        - websecure
+      service: grafana-service
+      middlewares:
+        - security-headers@file
+        - compress@file
+      tls:
+        certResolver: le
+
+    # Prometheus
+    prometheus-router:
+      rule: "Host(`prometheus.${DOMAIN}`)"
+      entryPoints:
+        - websecure
+      service: prometheus-service
+      middlewares:
+        - security-headers@file
+        - traefik-auth@file
+      tls:
+        certResolver: le
+
+    # Alertmanager
+    alertmanager-router:
+      rule: "Host(`alertmanager.${DOMAIN}`)"
+      entryPoints:
+        - websecure
+      service: alertmanager-service
+      middlewares:
+        - security-headers@file
+        - traefik-auth@file
+      tls:
+        certResolver: le
+
+    # Loki
+    loki-router:
+      rule: "Host(`loki.${DOMAIN}`)"
+      entryPoints:
+        - websecure
+      service: loki-service
+      middlewares:
+        - security-headers@file
+        - traefik-auth@file
+      tls:
+        certResolver: le
+
+    # Flower
+    flower-router:
+      rule: "Host(`flower.${DOMAIN}`)"
+      entryPoints:
+        - websecure
+      service: flower-service
+      middlewares:
+        - security-headers@file
+      tls:
+        certResolver: le
+
+    # MinIO Console
+    minio-console-router:
+      rule: "Host(`minio.${DOMAIN}`)"
+      entryPoints:
+        - websecure
+      service: minio-console-service
+      middlewares:
+        - security-headers@file
+      tls:
+        certResolver: le
+
+  services:
+    # Backend API Service
+    api-service:
+      loadBalancer:
+        servers:
+          - url: "http://backend:8000"
+        healthCheck:
+          path: "/health/ready"
+          interval: "10s"
+          timeout: "5s"
+        passHostHeader: true
+        sticky:
+          cookie:
+            name: "backend_session"
+            secure: true
+            httpOnly: true
+            sameSite: "lax"
+
+    # Frontend Service
+    frontend-service:
+      loadBalancer:
+        servers:
+          - url: "http://frontend:80"
+        healthCheck:
+          path: "/"
+          interval: "10s"
+          timeout: "5s"
+        passHostHeader: true
+
+    # Grafana Service
+    grafana-service:
+      loadBalancer:
+        servers:
+          - url: "http://grafana:3000"
+        passHostHeader: true
+
+    # Prometheus Service
+    prometheus-service:
+      loadBalancer:
+        servers:
+          - url: "http://prometheus:9090"
+        passHostHeader: true
+
+    # Alertmanager Service
+    alertmanager-service:
+      loadBalancer:
+        servers:
+          - url: "http://alertmanager:9093"
+        passHostHeader: true
+
+    # Loki Service
+    loki-service:
+      loadBalancer:
+        servers:
+          - url: "http://loki:3100"
+        passHostHeader: true
+
+    # Flower Service
+    flower-service:
+      loadBalancer:
+        servers:
+          - url: "http://flower:5555"
+        passHostHeader: true
+
+    # MinIO Console Service
+    minio-console-service:
+      loadBalancer:
+        servers:
+          - url: "http://minio:9001"
+        passHostHeader: true
+
+# TLS Options
+tls:
+  options:
+    default:
+      minVersion: "VersionTLS12"
+      cipherSuites:
+        - "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
+        - "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
+        - "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305"
+      curvePreferences:
+        - "CurveP521"
+        - "CurveP384"
+      sniStrict: true
+
+# TCP Routers (for non-HTTP traffic)
+tcp:
+  routers:
+    # PostgreSQL (if exposing directly - not recommended)
+    # postgres-router:
+    #   rule: "HostSNI(`postgres.${DOMAIN}`)"
+    #   entryPoints:
+    #     - postgres
+    #   service: postgres-service
+    #   tls:
+    #     passthrough: true
+
+  services:
+    # postgres-service:
+    #   loadBalancer:
+    #     servers:
+    #       - address: "db:5432"
+    #   terminationDelay: 100
+
+# UDP Routers (for DNS, etc.)
+udp:
+  routers:
+    # dns-router:
+    #   entryPoints:
+    #     - dns
+    #   service: dns-service
+
+  services:
+    # dns-service:
+    #   loadBalancer:
+    #     servers:
+    #       - address: "dns:53"

@@ -1,0 +1,560 @@
+# ==============================================================================
+# CI/CD Security Pipeline for NexaAI Workspace
+# ==============================================================================
+# Runs on every push and PR to main branch
+# Includes: SAST, SCA, Secret Scanning, Container Scanning, SBOM, License Check
+# ==============================================================================
+
+name: Security Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    - cron: '0 2 * * 1'  # Weekly on Monday 2 AM
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  packages: read
+  id-token: write
+
+env:
+  # Tool versions
+  BANDIT_VERSION: "1.7.8"
+  SEMGREP_VERSION: "1.95.0"
+  TRIVY_VERSION: "0.54.0"
+  SYFT_VERSION: "1.12.0"
+  GITLEAKS_VERSION: "8.18.1"
+  PIP_AUDIT_VERSION: "2.7.0"
+
+jobs:
+  # ============================================================
+  # SAST - Static Application Security Testing
+  # ============================================================
+  sast-python:
+    name: SAST - Python (Bandit + Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Bandit
+        run: pip install bandit==${{ env.BANDIT_VERSION }}
+
+      - name: Run Bandit
+        run: |
+          bandit -r backend/app -f json -o bandit-results.json || true
+          bandit -r backend/app -f txt -o bandit-results.txt || true
+
+      - name: Upload Bandit results
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: bandit-results.json
+          category: bandit
+
+      - name: Install Semgrep
+        run: pip install semgrep==${{ env.SEMGREP_VERSION }}
+
+      - name: Run Semgrep (Python)
+        run: |
+          semgrep scan --config=auto --config=p/secrets --config=p/ci \
+            --json=semgrep-python-results.json \
+            --sarif=semgrep-python-results.sarif \
+            backend/app || true
+
+      - name: Upload Semgrep Python results
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: semgrep-python-results.sarif
+          category: semgrep-python
+
+  sast-javascript:
+    name: SAST - JavaScript/TypeScript (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "bun"
+
+      - name: Install Semgrep
+        run: pip install semgrep==${{ env.SEMGREP_VERSION }}
+
+      - name: Run Semgrep (JavaScript/TypeScript)
+        run: |
+          semgrep scan --config=auto --config=p/secrets --config=p/ci \
+            --json=semgrep-js-results.json \
+            --sarif=semgrep-js-results.sarif \
+            frontend/src || true
+
+      - name: Upload Semgrep JS results
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: semgrep-js-results.sarif
+          category: semgrep-javascript
+
+  # ============================================================
+  # SCA - Software Composition Analysis
+  # ============================================================
+  sca-python:
+    name: SCA - Python (pip-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install pip-audit==${{ env.PIP_AUDIT_VERSION }}
+          pip install -r backend/requirements.txt 2>/dev/null || true
+          # Use uv if available
+          if command -v uv &> /dev/null; then
+            cd backend && uv sync --frozen --no-dev
+          fi
+
+      - name: Run pip-audit
+        run: |
+          pip-audit --format=json --output=pip-audit-results.json \
+            --desc --progress-spinner=off \
+            -r backend/requirements.txt 2>/dev/null || \
+          pip-audit --format=json --output=pip-audit-results.json \
+            --desc --progress-spinner=off \
+            --path=backend || true
+
+      - name: Check for vulnerabilities
+        run: |
+          if [ -f pip-audit-results.json ]; then
+            VULNS=$(jq '[.vulnerabilities[] | select(.fix_versions != [])] | length' pip-audit-results.json)
+            echo "Found $VULNS fixable vulnerabilities"
+            if [ "$VULNS" -gt 0 ]; then
+              jq '.vulnerabilities[] | select(.fix_versions != []) | {package: .package, installed_version: .installed_version, fixed_versions: .fix_versions, vuln_id: .vuln_id}' pip-audit-results.json
+              exit 1
+            fi
+          fi
+
+      - name: Generate dependency license report
+        run: |
+          pip install pip-licenses==4.3.0
+          pip-licenses --format=json --output-file=python-licenses.json \
+            --with-urls --with-description --with-license-file
+          # Check for non-compliant licenses
+          NON_COMPLIANT=$(jq '[.[] | select(.License | test("GPL|AGPL|SSPL|Commons Clause|Polyform|Elastic|BSL|Confluent|MongoDB|Redis|Cockroach"))] | length' python-licenses.json)
+          if [ "$NON_COMPLIANT" -gt 0 ]; then
+            echo "Non-compliant licenses found:"
+            jq '.[] | select(.License | test("GPL|AGPL|SSPL|Commons Clause|Polyform|Elastic|BSL|Confluent|MongoDB|Redis|Cockroach")) | {name: .Name, version: .Version, license: .License}' python-licenses.json
+            exit 1
+          fi
+
+      - name: Upload Python licenses
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-licenses
+          path: python-licenses.json
+
+  sca-javascript:
+    name: SCA - JavaScript (npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "bun"
+
+      - name: Install dependencies
+        run: |
+          cd frontend && bun install --frozen-lockfile
+
+      - name: Run npm audit
+        run: |
+          cd frontend && bunx npm audit --json > npm-audit-results.json || true
+
+      - name: Check for high/critical vulnerabilities
+        run: |
+          cd frontend
+          if [ -f npm-audit-results.json ]; then
+            HIGH=$(jq '[.vulnerabilities[] | select(.severity == "high" or .severity == "critical")] | length' npm-audit-results.json)
+            echo "Found $HIGH high/critical vulnerabilities"
+            if [ "$HIGH" -gt 0 ]; then
+              jq '.vulnerabilities[] | select(.severity == "high" or .severity == "critical") | {name: .name, severity: .severity, via: .via}' npm-audit-results.json
+              exit 1
+            fi
+          fi
+
+      - name: Generate license report
+        run: |
+          cd frontend && bunx license-checker --json --out license-report.json --production || true
+          # Check for non-compliant licenses
+          if [ -f license-report.json ]; then
+            NON_COMPLIANT=$(jq '[.[] | select(.licenses | test("GPL|AGPL|SSPL|Commons Clause|Polyform|Elastic|BSL|Confluent|MongoDB|Redis|Cockroach"))] | length' license-report.json)
+            if [ "$NON_COMPLIANT" -gt 0 ]; then
+              echo "Non-compliant licenses found:"
+              jq '.[] | select(.licenses | test("GPL|AGPL|SSPL|Commons Clause|Polyform|Elastic|BSL|Confluent|MongoDB|Redis|Cockroach")) | {name, version, licenses}' license-report.json
+              exit 1
+            fi
+          fi
+
+      - name: Upload JS licenses
+        uses: actions/upload-artifact@v4
+        with:
+          name: js-licenses
+          path: frontend/license-report.json
+
+  # ============================================================
+  # Secret Scanning
+  # ============================================================
+  secret-scanning:
+    name: Secret Scanning (Gitleaks + TruffleHog)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Full history for TruffleHog
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+        with:
+          args: --verbose --report-format json --report-path gitleaks-results.json
+
+      - name: Upload Gitleaks results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gitleaks-results
+          path: gitleaks-results.json
+
+      - name: Run TruffleHog
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: main
+          head: HEAD
+          extra_args: --json --fail
+
+  # ============================================================
+  # Container Scanning
+  # ============================================================
+  container-scanning:
+    name: Container Scanning (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: production
+          tags: nexaai-backend:${{ github.sha }}
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: frontend/Dockerfile
+          target: production
+          tags: nexaai-frontend:${{ github.sha }}
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Install Trivy
+        run: |
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin v${{ env.TRIVY_VERSION }}
+
+      - name: Scan backend image
+        run: |
+          trivy image --format json --output trivy-backend-results.json \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            nexaai-backend:${{ github.sha }}
+
+      - name: Scan frontend image
+        run: |
+          trivy image --format json --output trivy-frontend-results.json \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            nexaai-frontend:${{ github.sha }}
+
+      - name: Check for vulnerabilities
+        run: |
+          for file in trivy-backend-results.json trivy-frontend-results.json; do
+            if [ -f "$file" ]; then
+              VULNS=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH" or .Severity == "CRITICAL")] | length' "$file")
+              echo "$file: Found $VULNS high/critical vulnerabilities"
+              if [ "$VULNS" -gt 0 ]; then
+                jq '.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH" or .Severity == "CRITICAL") | {VulnerabilityID: .VulnerabilityID, PkgName: .PkgName, InstalledVersion: .InstalledVersion, FixedVersion: .FixedVersion, Severity: .Severity}' "$file"
+                exit 1
+              fi
+            fi
+          done
+
+      - name: Upload Trivy results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trivy-results
+          path: trivy-*.json
+
+  # ============================================================
+  # SBOM Generation
+  # ============================================================
+  sbom-generation:
+    name: SBOM Generation (Syft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: production
+          tags: nexaai-backend:${{ github.sha }}
+          load: true
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: frontend/Dockerfile
+          target: production
+          tags: nexaai-frontend:${{ github.sha }}
+          load: true
+
+      - name: Install Syft
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b /usr/local/bin v${{ env.SYFT_VERSION }}
+
+      - name: Generate backend SBOM
+        run: |
+          syft nexaai-backend:${{ github.sha }} -o cyclonedx-json=sbom-backend.json
+          syft nexaai-backend:${{ github.sha }} -o spdx-json=sbom-backend.spdx.json
+          syft nexaai-backend:${{ github.sha }} -o table=sbom-backend.txt
+
+      - name: Generate frontend SBOM
+        run: |
+          syft nexaai-frontend:${{ github.sha }} -o cyclonedx-json=sbom-frontend.json
+          syft nexaai-frontend:${{ github.sha }} -o spdx-json=sbom-frontend.spdx.json
+          syft nexaai-frontend:${{ github.sha }} -o table=sbom-frontend.txt
+
+      - name: Upload SBOMs
+        uses: actions/upload-artifact@v4
+        with:
+          name: sboms
+          path: sbom-*.json
+          retention-days: 90
+
+      - name: Upload SBOM to GitHub Dependency Graph
+        uses: advanced-security/dependency-graph-action@v1
+        with:
+          sbom-file: sbom-backend.json
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  # ============================================================
+  # Dependency Review (GitHub native)
+  # ============================================================
+  dependency-review:
+    name: Dependency Review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    steps:
+      - name: Dependency Review
+        uses: actions/dependency-review-action@v4
+        with:
+          config-file: '.github/dependency-review-config.yml'
+          fail-on-severity: high
+
+  # ============================================================
+  # IaC Security Scanning
+  # ==============================================================================
+  iac-scanning:
+    name: IaC Security (Checkov)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Checkov
+        run: pip install checkov==3.0.0
+
+      - name: Run Checkov on Docker files
+        run: |
+          checkov -d . --framework dockerfile --output json --output-file-path checkov-docker-results.json || true
+          checkov -d . --framework dockerfile --output cli || true
+
+      - name: Run Checkov on Kubernetes (if exists)
+        run: |
+          if [ -d "k8s" ] || [ -d "kubernetes" ]; then
+            checkov -d . --framework kubernetes --output json --output-file-path checkov-k8s-results.json || true
+          fi
+
+      - name: Run Checkov on Terraform (if exists)
+        run: |
+          if [ -d "terraform" ] || ls *.tf 1>/dev/null 2>&1; then
+            checkov -d . --framework terraform --output json --output-file-path checkov-tf-results.json || true
+          fi
+
+      - name: Upload Checkov results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checkov-results
+          path: checkov-*.json
+
+  # ============================================================
+  # Security Gate - Aggregates all results
+  # ============================================================
+  security-gate:
+    name: Security Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+      - sast-python
+      - sast-javascript
+      - sca-python
+      - sca-javascript
+      - secret-scanning
+      - container-scanning
+      - sbom-generation
+      - dependency-review
+      - iac-scanning
+    if: always()
+    steps:
+      - name: Check SAST results
+        run: |
+          # Check if any SAST job failed
+          for job in sast-python sast-javascript; do
+            RESULT=${{ needs.$job.result }}
+            if [ "$RESULT" == "failure" ]; then
+              echo "::error::$job failed"
+              exit 1
+            fi
+          done
+
+      - name: Check SCA results
+        run: |
+          for job in sca-python sca-javascript; do
+            RESULT=${{ needs.$job.result }}
+            if [ "$RESULT" == "failure" ]; then
+              echo "::error::$job failed"
+              exit 1
+            fi
+          done
+
+      - name: Check Secret Scanning
+        run: |
+          RESULT=${{ needs.secret-scanning.result }}
+          if [ "$RESULT" == "failure" ]; then
+            echo "::error::Secret scanning failed"
+            exit 1
+          fi
+
+      - name: Check Container Scanning
+        run: |
+          RESULT=${{ needs.container-scanning.result }}
+          if [ "$RESULT" == "failure" ]; then
+            echo "::error::Container scanning failed"
+            exit 1
+          fi
+
+      - name: Check SBOM Generation
+        run: |
+          RESULT=${{ needs.sbom-generation.result }}
+          if [ "$RESULT" == "failure" ]; then
+            echo "::error::SBOM generation failed"
+            exit 1
+          fi
+
+      - name: Check Dependency Review
+        run: |
+          RESULT=${{ needs.dependency-review.result }}
+          if [ "$RESULT" == "failure" ]; then
+            echo "::error::Dependency review failed"
+            exit 1
+          fi
+
+      - name: Check IaC Scanning
+        run: |
+          RESULT=${{ needs.iac-scanning.result }}
+          if [ "$RESULT" == "failure" ]; then
+            echo "::error::IaC scanning failed"
+            exit 1
+          fi
+
+      - name: Security Gate Passed
+        run: echo "✅ All security checks passed!"
+
+  # ============================================================
+  # Notify on Failure
+  # ============================================================
+  notify-failure:
+    name: Notify on Failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+      - security-gate
+    if: failure()
+    steps:
+      - name: Send notification
+        run: |
+          echo "Security pipeline failed!"
+          # Add Slack/Email/Teams notification here
+          # Example: curl -X POST -H 'Content-type: application/json' --data '{"text":"Security pipeline failed for ${{ github.repository }}@${{ github.sha }}"}' $SLACK_WEBHOOK_URL

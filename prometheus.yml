@@ -1,0 +1,280 @@
+# ==============================================================================
+# Prometheus Configuration for NexaAI Workspace
+# ==============================================================================
+# Scrapes metrics from backend, frontend, database, redis, and infrastructure
+# ==============================================================================
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'nexaai'
+    environment: '${ENVIRONMENT:-development}'
+
+# Alertmanager configuration
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
+# Rule files
+rule_files:
+  - 'alert_rules/*.yml'
+
+# Scrape configurations
+scrape_configs:
+  # ---------------------------------------------------------------------------
+  # Prometheus self-monitoring
+  # ---------------------------------------------------------------------------
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # ---------------------------------------------------------------------------
+  # Backend API (FastAPI with prometheus-client)
+  # ---------------------------------------------------------------------------
+  - job_name: 'backend'
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['backend:8000']
+        labels:
+          service: 'backend'
+          component: 'api'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'backend'
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+        action: replace
+
+  # ---------------------------------------------------------------------------
+  # Frontend (Nginx with nginx-prometheus-exporter)
+  # ---------------------------------------------------------------------------
+  - job_name: 'frontend'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['frontend:9113']
+        labels:
+          service: 'frontend'
+          component: 'web'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'frontend'
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL (with postgres_exporter)
+  # ---------------------------------------------------------------------------
+  - job_name: 'postgresql'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+        labels:
+          service: 'postgresql'
+          component: 'database'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'postgresql'
+
+  # ---------------------------------------------------------------------------
+  # Redis (with redis_exporter)
+  # ---------------------------------------------------------------------------
+  - job_name: 'redis'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['redis-exporter:9121']
+        labels:
+          service: 'redis'
+          component: 'cache'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'redis'
+
+  # ---------------------------------------------------------------------------
+  # MinIO (built-in metrics)
+  # ---------------------------------------------------------------------------
+  - job_name: 'minio'
+    metrics_path: '/minio/v2/metrics/cluster'
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['minio:9000']
+        labels:
+          service: 'minio'
+          component: 'storage'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'minio'
+
+  # ---------------------------------------------------------------------------
+  # Ollama (if metrics endpoint available)
+  # ---------------------------------------------------------------------------
+  - job_name: 'ollama'
+    metrics_path: '/metrics'
+    scrape_interval: 60s
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ['ollama:11434']
+        labels:
+          service: 'ollama'
+          component: 'ai'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'ollama'
+
+  # ---------------------------------------------------------------------------
+  # Celery Workers (with celery-exporter)
+  # ---------------------------------------------------------------------------
+  - job_name: 'celery'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['celery-exporter:9090']
+        labels:
+          service: 'celery'
+          component: 'worker'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'celery'
+
+  # ---------------------------------------------------------------------------
+  # Traefik (reverse proxy)
+  # ---------------------------------------------------------------------------
+  - job_name: 'traefik'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['traefik:8080']
+        labels:
+          service: 'traefik'
+          component: 'proxy'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'traefik'
+
+  # ---------------------------------------------------------------------------
+  # Caddy (development reverse proxy)
+  # ---------------------------------------------------------------------------
+  - job_name: 'caddy'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['caddy:2019']
+        labels:
+          service: 'caddy'
+          component: 'proxy'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'caddy'
+
+  # ---------------------------------------------------------------------------
+  # Node Exporter (host metrics)
+  # ---------------------------------------------------------------------------
+  - job_name: 'node-exporter'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['node-exporter:9100']
+        labels:
+          service: 'node-exporter'
+          component: 'host'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'node'
+
+  # ---------------------------------------------------------------------------
+  # Cadvisor (container metrics)
+  # ---------------------------------------------------------------------------
+  - job_name: 'cadvisor'
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['cadvisor:8080']
+        labels:
+          service: 'cadvisor'
+          component: 'containers'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'cadvisor'
+
+  # ---------------------------------------------------------------------------
+  # Blackbox Exporter (endpoint probing)
+  # ---------------------------------------------------------------------------
+  - job_name: 'blackbox-http'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - https://localhost/health/live
+          - https://localhost/api/v1/utils/health-check/
+        labels:
+          service: 'blackbox'
+          component: 'prober'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # ---------------------------------------------------------------------------
+  # Blackbox Exporter (TCP probing)
+  # ---------------------------------------------------------------------------
+  - job_name: 'blackbox-tcp'
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
+      - targets:
+          - db:5432
+          - redis:6379
+          - minio:9000
+        labels:
+          service: 'blackbox'
+          component: 'tcp-prober'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+# Remote write (for long-term storage - e.g., Grafana Cloud, Cortex, Thanos)
+# remote_write:
+#   - url: "https://prometheus-prod.example.com/api/v1/write"
+#     basic_auth:
+#       username: "prometheus"
+#       password: "${PROMETHEUS_REMOTE_WRITE_PASSWORD}"
+
+# Remote read (for querying long-term storage)
+# remote_read:
+#   - url: "https://prometheus-prod.example.com/api/v1/read"
+#     basic_auth:
+#       username: "prometheus"
+#       password: "${PROMETHEUS_REMOTE_READ_PASSWORD}"

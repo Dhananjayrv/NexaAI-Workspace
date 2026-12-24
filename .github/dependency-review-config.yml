@@ -1,0 +1,64 @@
+# Dependency Review Configuration for NexaAI Workspace
+# Used by GitHub's dependency-review-action
+
+# Fail on vulnerabilities with these severities
+fail-on-severity: high
+
+# Allow specific vulnerabilities (use sparingly, with justification)
+# allow-ghsas:
+#   - GHSA-xxxx-xxxx-xxxx  # Justification: ...
+
+# License compliance
+# Deny licenses that are not compliant with company policy
+deny-licenses:
+  - GPL-2.0
+  - GPL-3.0
+  - AGPL-3.0
+  - SSPL-1.0
+  - Commons-Clause-1.0
+  - PolyForm-Small-Business-1.0.0
+  - Elastic-2.0
+  - BSL-1.0
+  - Confluent-Community-License-1.0
+  - MongoDB-Public-License-1.0
+  - Redis-Source-Available-License
+  - CockroachDB-License
+
+# Allow specific licenses that might be flagged
+allow-licenses:
+  - MIT
+  - Apache-2.0
+  - BSD-2-Clause
+  - BSD-3-Clause
+  - ISC
+  - Python-2.0
+  - MPL-2.0
+  - LGPL-2.1
+  - LGPL-3.0
+
+# Scope: check both direct and transitive dependencies
+scope: all
+
+# Configuration for specific ecosystems
+ecosystems:
+  - pypi
+  - npm
+
+# Severity thresholds per ecosystem
+severity-thresholds:
+  pypi:
+    critical: 0
+    high: 0
+    medium: 5
+    low: 20
+  npm:
+    critical: 0
+    high: 0
+    medium: 5
+    low: 20
+
+# Ignore specific packages (with justification)
+# ignore-packages:
+#   - name: "some-package"
+#     ecosystem: "pypi"
+#     reason: "False positive, tracked in SEC-123"

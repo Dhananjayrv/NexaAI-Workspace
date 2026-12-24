@@ -1,0 +1,286 @@
+# ==============================================================================
+# Prometheus Alert Rules - AI/ML Alerts
+# ==============================================================================
+# ==============================================================================
+
+groups:
+  - name: llm-health
+    interval: 60s
+    rules:
+      # LLM provider down
+      - alert: LLMProviderDown
+        expr: |
+          up{job="ollama"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: ai
+        annotations:
+          summary: "Ollama LLM provider is down"
+          description: "Ollama service is not responding. Local LLM inference unavailable."
+
+      # High LLM error rate
+      - alert: LLMHighErrorRate
+        expr: |
+          sum(rate(llm_requests_total{status="error"}[5m])) by (provider, model)
+          /
+          sum(rate(llm_requests_total[5m])) by (provider, model)
+          > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "High LLM error rate for {{ $labels.provider }}/{{ $labels.model }}"
+          description: "Error rate above 10% for {{ $labels.provider }} model {{ $labels.model }}."
+
+      - alert: LLMCriticalErrorRate
+        expr: |
+          sum(rate(llm_requests_total{status="error"}[5m])) by (provider, model)
+          /
+          sum(rate(llm_requests_total[5m])) by (provider, model)
+          > 0.25
+        for: 2m
+        labels:
+          severity: critical
+          component: ai
+        annotations:
+          summary: "Critical LLM error rate for {{ $labels.provider }}/{{ $labels.model }}"
+          description: "Error rate above 25% for {{ $labels.provider }} model {{ $labels.model }}."
+
+      # High LLM latency
+      - alert: LLMHighLatency
+        expr: |
+          histogram_quantile(0.95, sum(rate(llm_request_duration_seconds_bucket[5m])) by (le, provider, model)) > 30
+        for: 5m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "High LLM latency (p95) for {{ $labels.provider }}/{{ $labels.model }}"
+          description: "p95 latency above 30 seconds for {{ $labels.provider }} model {{ $labels.model }}."
+
+      - alert: LLMCriticalLatency
+        expr: |
+          histogram_quantile(0.99, sum(rate(llm_request_duration_seconds_bucket[5m])) by (le, provider, model)) > 60
+        for: 2m
+        labels:
+          severity: critical
+          component: ai
+        annotations:
+          summary: "Critical LLM latency (p99) for {{ $labels.provider }}/{{ $labels.model }}"
+          description: "p99 latency above 60 seconds for {{ $labels.provider }} model {{ $labels.model }}."
+
+      # Token usage anomalies
+      - alert: LLMHighTokenUsage
+        expr: |
+          sum(rate(llm_tokens_total[5m])) by (provider, model) > 100000
+        for: 15m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "High LLM token usage for {{ $labels.provider }}/{{ $labels.model }}"
+          description: "Token usage rate above 100k tokens/sec for {{ $labels.provider }} model {{ $labels.model }}. Possible cost concern."
+
+      # Queue depth
+      - alert: LLMQueueBacklog
+        expr: |
+          llm_queue_depth > 100
+        for: 10m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "LLM request queue backlog"
+          description: "Request queue has more than 100 pending requests."
+
+  - name: embedding-health
+    interval: 60s
+    rules:
+      # Embedding provider down
+      - alert: EmbeddingProviderDown
+        expr: |
+          up{job="embedding-service"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: ai
+        annotations:
+          summary: "Embedding service is down"
+          description: "Embedding service is not responding. Vector operations unavailable."
+
+      # High embedding error rate
+      - alert: EmbeddingHighErrorRate
+        expr: |
+          sum(rate(embedding_requests_total{status="error"}[5m])) by (provider, model)
+          /
+          sum(rate(embedding_requests_total[5m])) by (provider, model)
+          > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "High embedding error rate for {{ $labels.provider }}/{{ $labels.model }}"
+          description: "Error rate above 10% for embedding model."
+
+      # High embedding latency
+      - alert: EmbeddingHighLatency
+        expr: |
+          histogram_quantile(0.95, sum(rate(embedding_request_duration_seconds_bucket[5m])) by (le, provider, model)) > 10
+        for: 5m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "High embedding latency (p95) for {{ $labels.provider }}/{{ $labels.model }}"
+          description: "p95 latency above 10 seconds for embedding model."
+
+  - name: rag-health
+    interval: 60s
+    rules:
+      # RAG query error rate
+      - alert: RAGHighErrorRate
+        expr: |
+          sum(rate(rag_queries_total{status="error"}[5m]))
+          /
+          sum(rate(rag_queries_total[5m]))
+          > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "High RAG query error rate"
+          description: "RAG query error rate above 10%."
+
+      # RAG query latency
+      - alert: RAGHighLatency
+        expr: |
+          histogram_quantile(0.95, sum(rate(rag_query_duration_seconds_bucket[5m])) by (le)) > 15
+        for: 5m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "High RAG query latency (p95)"
+          description: "RAG query p95 latency above 15 seconds."
+
+      # Vector index issues
+      - alert: VectorIndexSizeGrowing
+        expr: |
+          increase(vector_index_size_bytes[1h]) > 1073741824  # 1GB/hour
+        for: 30m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "Vector index growing rapidly"
+          description: "Vector index size increased by more than 1GB in the last hour."
+
+      - alert: VectorIndexLarge
+        expr: |
+          vector_index_size_bytes > 107374182400  # 100GB
+        for: 1h
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "Vector index is very large"
+          description: "Vector index size exceeds 100GB. Consider optimization."
+
+      # Document count
+      - alert: VectorDocumentCountHigh
+        expr: |
+          vector_document_count > 10000000  # 10M documents
+        for: 1h
+        labels:
+          severity: info
+          component: ai
+        annotations:
+          summary: "High document count in vector index"
+          description: "Vector index contains more than 10M documents."
+
+  - name: ai-cost-monitoring
+    interval: 300s
+    rules:
+      # Estimated cost alerts (based on token usage)
+      - alert: AIEstimatedDailyCostHigh
+        expr: |
+          (
+            sum(rate(llm_tokens_total{type="prompt"}[5m])) * 0.00001 +
+            sum(rate(llm_tokens_total{type="completion"}[5m])) * 0.00003
+          ) * 86400 > 100
+        for: 1h
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "Estimated daily AI cost above $100"
+          description: "Based on current token usage, estimated daily cost exceeds $100."
+
+      - alert: AIEstimatedDailyCostCritical
+        expr: |
+          (
+            sum(rate(llm_tokens_total{type="prompt"}[5m])) * 0.00001 +
+            sum(rate(llm_tokens_total{type="completion"}[5m])) * 0.00003
+          ) * 86400 > 500
+        for: 30m
+        labels:
+          severity: critical
+          component: ai
+        annotations:
+          summary: "Estimated daily AI cost above $500"
+          description: "Based on current token usage, estimated daily cost exceeds $500. Immediate review needed."
+
+      # External API provider specific
+      - alert: OpenAIHighErrorRate
+        expr: |
+          sum(rate(llm_requests_total{provider="openai",status="error"}[5m]))
+          /
+          sum(rate(llm_requests_total{provider="openai"}[5m]))
+          > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "OpenAI API high error rate"
+          description: "OpenAI API error rate above 5%. Check API status and quotas."
+
+      - alert: AnthropicHighErrorRate
+        expr: |
+          sum(rate(llm_requests_total{provider="anthropic",status="error"}[5m]))
+          /
+          sum(rate(llm_requests_total{provider="anthropic"}[5m]))
+          > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "Anthropic API high error rate"
+          description: "Anthropic API error rate above 5%. Check API status and quotas."
+
+      - alert: OpenAIRateLimitApproaching
+        expr: |
+          sum(rate(llm_requests_total{provider="openai"}[5m])) > 2000
+        for: 10m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "OpenAI rate limit approaching"
+          description: "Request rate to OpenAI approaching limits. Consider implementing backoff."
+
+      - alert: OllamaModelNotLoaded
+        expr: |
+          ollama_loaded_models < 1
+        for: 5m
+        labels:
+          severity: warning
+          component: ai
+        annotations:
+          summary: "No Ollama models loaded"
+          description: "Ollama has no models currently loaded. LLM inference will fail."

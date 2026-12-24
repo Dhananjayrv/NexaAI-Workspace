@@ -1,0 +1,227 @@
+# Development Docker Compose for NexaAI Workspace
+# Usage: docker-compose -f infra/docker/docker-compose.yml up --build
+# Requires: .env file in project root (copy from .env.example)
+
+services:
+  # Reverse Proxy with Traefik
+  proxy:
+    image: traefik:v3.7
+    container_name: nexaai-proxy
+    ports:
+      - "80:80"
+      - "8080:8080"  # Traefik Dashboard
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command:
+      - --providers.docker
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.http.address=:80
+      - --accesslog
+      - --log
+      - --log.level=DEBUG
+      - --api
+      - --api.insecure=true
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # PostgreSQL with pgvector
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: nexaai-db
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-nexaai}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-changethis}
+      - POSTGRES_DB=${POSTGRES_DB:-nexaai}
+    volumes:
+      - nexaai-db-data:/var/lib/postgresql/data
+      - ./init-scripts:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexaai} -d ${POSTGRES_DB:-nexaai}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Redis for caching and sessions
+  redis:
+    image: redis:7-alpine
+    container_name: nexaai-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - nexaai-redis-data:/data
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # Backend API
+  backend:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.backend
+      target: development
+    container_name: nexaai-backend
+    environment:
+      - FASTAPI_ENV=development
+      - PROJECT_NAME=${PROJECT_NAME:-NexaAI Workspace}
+      - SECRET_KEY=${SECRET_KEY:-changethis}
+      - FIRST_SUPERUSER=${FIRST_SUPERUSER:-admin@example.com}
+      - FIRST_SUPERUSER_PASSWORD=${FIRST_SUPERUSER_PASSWORD:-changethis}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-nexaai}:${POSTGRES_PASSWORD:-changethis}@db:5432/${POSTGRES_DB:-nexaai}
+      - REDIS_URL=redis://redis:6379/0
+      - SMTP_HOST=${SMTP_HOST:-mailpit}
+      - SMTP_PORT=${SMTP_PORT:-1025}
+      - SMTP_TLS=false
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - EMAILS_FROM_EMAIL=${EMAILS_FROM_EMAIL:-info@example.com}
+      - CORS_ORIGINS=${CORS_ORIGINS:-["http://localhost:3000","http://frontend:3000"]}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - LLM_MODEL=${LLM_MODEL:-gemma3}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - LOG_LEVEL=DEBUG
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ../../apps/backend:/app/apps/backend
+      - ../../packages:/app/packages
+    networks:
+      - nexaai-network
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.backend-http.rule=Host(`${DOMAIN:-localhost}`)
+      - traefik.http.routers.backend-http.entrypoints=http
+      - traefik.http.services.backend.loadbalancer.server.port=8000
+    develop:
+      watch:
+        - path: ../../apps/backend
+          action: sync
+          target: /app/apps/backend
+          ignore:
+            - .venv
+            - __pycache__
+            - .pytest_cache
+            - htmlcov
+        - path: ../../packages
+          action: sync
+          target: /app/packages
+
+  # Frontend (React + Vite)
+  frontend:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.frontend
+      target: development
+    container_name: nexaai-frontend
+    environment:
+      - VITE_API_URL=http://backend:8000
+      - VITE_WS_URL=ws://backend:8000
+      - NODE_ENV=development
+    depends_on:
+      - backend
+    volumes:
+      - ../../apps/frontend:/app/apps/frontend
+      - /app/apps/frontend/node_modules
+    networks:
+      - nexaai-network
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.frontend-http.rule=Host(`${DOMAIN:-localhost}`)
+      - traefik.http.routers.frontend-http.entrypoints=http
+      - traefik.http.services.frontend.loadbalancer.server.port=3000
+    develop:
+      watch:
+        - path: ../../apps/frontend
+          action: sync
+          target: /app/apps/frontend
+          ignore:
+            - node_modules
+            - dist
+            - .vite
+
+  # Mailpit for local email testing
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: nexaai-mailpit
+    ports:
+      - "1025:1025"  # SMTP
+      - "8025:8025"  # Web UI
+    networks:
+      - nexaai-network
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.mailpit-http.rule=Host(`mailpit.${DOMAIN:-localhost}`)
+      - traefik.http.routers.mailpit-http.entrypoints=http
+      - traefik.http.services.mailpit.loadbalancer.server.port=8025
+
+  # Adminer for database management
+  adminer:
+    image: adminer:latest
+    container_name: nexaai-adminer
+    depends_on:
+      - db
+    environment:
+      - ADMINER_DESIGN=pepa-linha-dark
+    networks:
+      - nexaai-network
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.adminer-http.rule=Host(`adminer.${DOMAIN:-localhost}`)
+      - traefik.http.routers.adminer-http.entrypoints=http
+      - traefik.http.services.adminer.loadbalancer.server.port=8080
+
+  # Playwright for E2E testing
+  playwright:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.playwright
+      args:
+        - NODE_ENV=test
+    container_name: nexaai-playwright
+    ipc: host
+    depends_on:
+      - backend
+      - frontend
+      - mailpit
+    environment:
+      - FIRST_SUPERUSER=${FIRST_SUPERUSER:-admin@example.com}
+      - FIRST_SUPERUSER_PASSWORD=${FIRST_SUPERUSER_PASSWORD:-changethis}
+      - PLAYWRIGHT_BASE_URL=http://backend:8000
+      - VITE_API_URL=http://backend:8000
+      - MAILPIT_HOST=http://mailpit:8025
+      - PLAYWRIGHT_HTML_HOST=0.0.0.0
+      - CI=${CI:-false}
+    volumes:
+      - ../../apps/frontend/blob-report:/app/apps/frontend/blob-report
+      - ../../apps/frontend/test-results:/app/apps/frontend/test-results
+    networks:
+      - nexaai-network
+    ports:
+      - "9323:9323"
+
+networks:
+  nexaai-network:
+    driver: bridge
+    name: nexaai-network
+
+volumes:
+  nexaai-db-data:
+    name: nexaai-db-data
+  nexaai-redis-data:
+    name: nexaai-redis-data

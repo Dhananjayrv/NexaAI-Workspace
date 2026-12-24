@@ -1,0 +1,378 @@
+# ==============================================================================
+# Development Docker Compose for NexaAI Workspace
+# ==============================================================================
+# Usage: docker-compose up --build
+# Requires: .env.development file in project root (copy from .env.example)
+#
+# Services: PostgreSQL, Redis, MinIO, Ollama, Backend, Frontend, Worker, Caddy
+# ==============================================================================
+
+services:
+  # Reverse Proxy with Caddy (Local HTTPS via self-signed certs)
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: nexaai-caddy-dev
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"  # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    environment:
+      - DOMAIN=${DOMAIN:-localhost}
+    develop:
+      watch:
+        - path: ./Caddyfile
+          action: sync
+          target: /etc/caddy/Caddyfile
+
+  # PostgreSQL with pgvector
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: nexaai-db-dev
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-nexaai}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-changethis}
+      - POSTGRES_DB=${POSTGRES_DB:-nexaai}
+    volumes:
+      - nexaai-db-data-dev:/var/lib/postgresql/data
+      - ./init-scripts:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexaai} -d ${POSTGRES_DB:-nexaai}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  # Redis for caching, sessions, and Celery broker
+  redis:
+    image: redis:7-alpine
+    container_name: nexaai-redis-dev
+    ports:
+      - "6379:6379"
+    volumes:
+      - nexaai-redis-data-dev:/data
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+  # MinIO for S3-compatible object storage
+  minio:
+    image: minio/minio:latest
+    container_name: nexaai-minio-dev
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"   # API
+      - "9001:9001"   # Console
+    volumes:
+      - nexaai-minio-data-dev:/data
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:-minioadmin}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-changethis}
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+  # Ollama for local LLM inference
+  ollama:
+    image: ollama/ollama:latest
+    container_name: nexaai-ollama-dev
+    ports:
+      - "11434:11434"
+    volumes:
+      - nexaai-ollama-data-dev:/root/.ollama
+    networks:
+      - nexaai-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          cpus: '4'
+          memory: 8G
+        reservations:
+          cpus: '1'
+          memory: 2G
+    # GPU support (uncomment if GPU available)
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+  # Backend API (FastAPI)
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: development
+    container_name: nexaai-backend-dev
+    environment:
+      - FASTAPI_ENV=development
+      - PROJECT_NAME=${PROJECT_NAME:-NexaAI Workspace}
+      - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-production}
+      - FIRST_SUPERUSER=${FIRST_SUPERUSER:-admin@example.com}
+      - FIRST_SUPERUSER_PASSWORD=${FIRST_SUPERUSER_PASSWORD:-changethis}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-nexaai}:${POSTGRES_PASSWORD:-changethis}@db:5432/${POSTGRES_DB:-nexaai}
+      - REDIS_URL=redis://redis:6379/0
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-minioadmin}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-changethis}
+      - MINIO_BUCKET=${MINIO_BUCKET:-nexaai}
+      - MINIO_SECURE=false
+      - SMTP_HOST=${SMTP_HOST:-mailpit}
+      - SMTP_PORT=${SMTP_PORT:-1025}
+      - SMTP_TLS=false
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - EMAILS_FROM_EMAIL=${EMAILS_FROM_EMAIL:-info@example.com}
+      - CORS_ORIGINS=["http://localhost:3000","https://localhost:3000","http://frontend:3000"]
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - LLM_MODEL=${LLM_MODEL:-gemma3}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - LOG_LEVEL=DEBUG
+      - PYTHONPATH=/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app/backend
+      - ./packages:/app/packages
+    networks:
+      - nexaai-network
+    labels:
+      - caddy.reverse_proxy={{upstreams 8000}}
+      - caddy.api.handle_path=/api/* {{upstreams 8000}}
+    develop:
+      watch:
+        - path: ./backend
+          action: sync
+          target: /app/backend
+          ignore:
+            - .venv
+            - __pycache__
+            - .pytest_cache
+            - htmlcov
+        - path: ./packages
+          action: sync
+          target: /app/packages
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  # Frontend (React + Vite + TanStack Router)
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      target: development
+    container_name: nexaai-frontend-dev
+    environment:
+      - VITE_API_URL=https://${DOMAIN:-localhost}
+      - VITE_WS_URL=wss://${DOMAIN:-localhost}
+      - NODE_ENV=development
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend:/app/frontend
+      - /app/frontend/node_modules
+    networks:
+      - nexaai-network
+    labels:
+      - caddy.reverse_proxy={{upstreams 3000}}
+      - caddy.frontend.handle_path=/* {{upstreams 3000}}
+    develop:
+      watch:
+        - path: ./frontend
+          action: sync
+          target: /app/frontend
+          ignore:
+            - node_modules
+            - dist
+            - .vite
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+  # Celery Worker for background jobs
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.worker
+      target: development
+    container_name: nexaai-worker-dev
+    environment:
+      - FASTAPI_ENV=development
+      - PROJECT_NAME=${PROJECT_NAME:-NexaAI Workspace}
+      - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-production}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-nexaai}:${POSTGRES_PASSWORD:-changethis}@db:5432/${POSTGRES_DB:-nexaai}
+      - REDIS_URL=redis://redis:6379/0
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-minioadmin}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-changethis}
+      - MINIO_BUCKET=${MINIO_BUCKET:-nexaai}
+      - MINIO_SECURE=false
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - LLM_MODEL=${LLM_MODEL:-gemma3}
+      - LOG_LEVEL=DEBUG
+      - PYTHONPATH=/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app/backend
+      - ./packages:/app/packages
+    networks:
+      - nexaai-network
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  # Mailpit for local email testing
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: nexaai-mailpit-dev
+    ports:
+      - "1025:1025"  # SMTP
+      - "8025:8025"  # Web UI
+    networks:
+      - nexaai-network
+    labels:
+      - caddy.mailpit.handle_path=/mailpit/* {{upstreams 8025}}
+
+  # Adminer for database management
+  adminer:
+    image: adminer:latest
+    container_name: nexaai-adminer-dev
+    depends_on:
+      - db
+    environment:
+      - ADMINER_DESIGN=pepa-linha-dark
+    networks:
+      - nexaai-network
+    labels:
+      - caddy.adminer.handle_path=/adminer/* {{upstreams 8080}}
+
+  # Flower for Celery monitoring
+  flower:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.worker
+      target: development
+    container_name: nexaai-flower-dev
+    command: celery -A app.core.celery_app flower --port=5555 --basic_auth=${FLOWER_USER:-admin}:${FLOWER_PASSWORD:-changethis}
+    ports:
+      - "5555:5555"
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    depends_on:
+      - redis
+    networks:
+      - nexaai-network
+    labels:
+      - caddy.flower.handle_path=/flower/* {{upstreams 5555}}
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+
+networks:
+  nexaai-network:
+    driver: bridge
+    name: nexaai-network-dev
+
+volumes:
+  nexaai-db-data-dev:
+    name: nexaai-db-data-dev
+  nexaai-redis-data-dev:
+    name: nexaai-redis-data-dev
+  nexaai-minio-data-dev:
+    name: nexaai-minio-data-dev
+  nexaai-ollama-data-dev:
+    name: nexaai-ollama-data-dev
+  caddy-data:
+    name: nexaai-caddy-data-dev
+  caddy-config:
+    name: nexaai-caddy-config-dev

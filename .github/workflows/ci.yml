@@ -1,0 +1,587 @@
+# ==============================================================================
+# Main CI/CD Pipeline for NexaAI Workspace
+# ==============================================================================
+# Runs on every push and PR
+# Includes: linting, testing, building, security scanning
+# ==============================================================================
+
+name: CI Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  security-events: write
+  id-token: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # ============================================================
+  # Linting & Type Checking
+  # ============================================================
+  lint-backend:
+    name: Lint Backend (Ruff + MyPy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install uv
+        run: curl -LsSf https://astral.sh/uv/0.5.0/install.sh | sh
+
+      - name: Install dependencies
+        run: |
+          cd backend
+          uv sync --frozen --dev
+
+      - name: Run Ruff
+        run: |
+          cd backend
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Run MyPy
+        run: |
+          cd backend
+          uv run mypy app
+
+  lint-frontend:
+    name: Lint Frontend (Biome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "bun"
+
+      - name: Install dependencies
+        run: |
+          cd frontend
+          bun install --frozen-lockfile
+
+      - name: Run Biome
+        run: |
+          cd frontend
+          bun run lint
+
+      - name: Type check
+        run: |
+          cd frontend
+          bunx tsc --noEmit -p tsconfig.build.json
+
+  # ============================================================
+  # Testing
+  # ============================================================
+  test-backend:
+    name: Test Backend (Pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: nexaai
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: nexaai_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexaai -d nexaai_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install uv
+        run: curl -LsSf https://astral.sh/uv/0.5.0/install.sh | sh
+
+      - name: Install dependencies
+        run: |
+          cd backend
+          uv sync --frozen --dev
+
+      - name: Run migrations
+        run: |
+          cd backend
+          uv run alembic upgrade head
+        env:
+          DATABASE_URL: postgresql+asyncpg://nexaai:testpass@localhost:5432/nexaai_test
+          REDIS_URL: redis://localhost:6379/0
+          SECRET_KEY: test-secret-key-for-ci-only
+          FASTAPI_ENV: testing
+
+      - name: Run tests
+        run: |
+          cd backend
+          uv run pytest -v --tb=short --cov=app --cov-report=xml --cov-report=term-missing
+        env:
+          DATABASE_URL: postgresql+asyncpg://nexaai:testpass@localhost:5432/nexaai_test
+          REDIS_URL: redis://localhost:6379/0
+          SECRET_KEY: test-secret-key-for-ci-only
+          FASTAPI_ENV: testing
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4
+        with:
+          files: ./backend/coverage.xml
+          flags: backend
+          fail_ci_if_error: false
+
+  test-frontend:
+    name: Test Frontend (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "bun"
+
+      - name: Install dependencies
+        run: |
+          cd frontend
+          bun install --frozen-lockfile
+
+      - name: Install Playwright
+        run: |
+          cd frontend
+          bunx playwright install --with-deps chromium
+
+      - name: Run unit tests
+        run: |
+          cd frontend
+          bun test --project=unit
+
+      - name: Run e2e tests
+        run: |
+          cd frontend
+          bun test --project=e2e
+        env:
+          PLAYWRIGHT_BASE_URL: http://localhost:3000
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-results
+          path: frontend/test-results/
+
+  # ============================================================
+  # Security Scanning (runs in parallel)
+  # ============================================================
+  security-sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Semgrep
+        uses: returntocorp/semgrep-action@v1
+        with:
+          config: >
+            p/ci
+            p/secrets
+            p/python
+            p/typescript
+          generateSarif: true
+          sarifOutput: semgrep-results.sarif
+
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: semgrep-results.sarif
+          category: semgrep
+
+  security-sca:
+    name: SCA (pip-audit + npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install pip-audit
+        run: pip install pip-audit==2.7.0
+
+      - name: Run pip-audit
+        run: |
+          pip-audit --format=json --output=pip-audit-results.json \
+            -r backend/requirements.txt 2>/dev/null || true
+
+      - name: Check for critical/high vulnerabilities
+        run: |
+          if [ -f pip-audit-results.json ]; then
+            VULNS=$(jq '[.vulnerabilities[] | select(.fix_versions != [])] | length' pip-audit-results.json)
+            if [ "$VULNS" -gt 0 ]; then
+              echo "Found $VULNS fixable vulnerabilities"
+              exit 1
+            fi
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "bun"
+
+      - name: Install frontend deps
+        run: |
+          cd frontend && bun install --frozen-lockfile
+
+      - name: Run npm audit
+        run: |
+          cd frontend && bunx npm audit --json > npm-audit-results.json || true
+
+      - name: Check for high/critical npm vulnerabilities
+        run: |
+          cd frontend
+          if [ -f npm-audit-results.json ]; then
+            HIGH=$(jq '[.vulnerabilities[] | select(.severity == "high" or .severity == "critical")] | length' npm-audit-results.json)
+            if [ "$HIGH" -gt 0 ]; then
+              echo "Found $HIGH high/critical npm vulnerabilities"
+              exit 1
+            fi
+          fi
+
+  security-secrets:
+    name: Secret Scanning (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+  security-container:
+    name: Container Scanning (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: production
+          tags: backend:${{ github.sha }}
+          load: true
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: frontend/Dockerfile
+          target: production
+          tags: frontend:${{ github.sha }}
+          load: true
+
+      - name: Run Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: "backend:${{ github.sha }},frontend:${{ github.sha }}"
+          format: "sarif"
+          output: "trivy-results.sarif"
+          severity: "HIGH,CRITICAL"
+          ignore-unfixed: true
+
+      - name: Upload Trivy results
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy
+
+  security-sbom:
+    name: SBOM Generation (Syft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build images
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: production
+          tags: backend:${{ github.sha }}
+          load: true
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: frontend/Dockerfile
+          target: production
+          tags: frontend:${{ github.sha }}
+          load: true
+
+      - name: Generate SBOMs
+        uses: anchore/sbom-action@v0
+        with:
+          images: "backend:${{ github.sha }} frontend:${{ github.sha }}"
+          format: "cyclonedx-json"
+          output-dir: "./sbom"
+
+      - name: Upload SBOMs
+        uses: actions/upload-artifact@v4
+        with:
+          name: sboms
+          path: ./sbom/
+          retention-days: 90
+
+      - name: Upload to Dependency Graph
+        uses: advanced-security/dependency-graph-action@v1
+        with:
+          sbom-file: ./sbom/backend.cdx.json
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  # ============================================================
+  # Docker Build & Push
+  # ============================================================
+  build-backend:
+    name: Build & Push Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [lint-backend, test-backend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-backend
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix={{branch}}-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: production
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  build-frontend:
+    name: Build & Push Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [lint-frontend, test-frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-frontend
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix={{branch}}-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: frontend/Dockerfile
+          target: production
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            VITE_API_URL=https://${{ secrets.DOMAIN }}
+            VITE_WS_URL=wss://${{ secrets.DOMAIN }}
+
+  # ============================================================
+  # Deploy (Manual approval for production)
+  # ============================================================
+  deploy-staging:
+    name: Deploy to Staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [build-backend, build-frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    environment: staging
+    steps:
+      - name: Deploy to staging
+        run: |
+          echo "Deploying to staging..."
+          # Add staging deployment commands here
+          # kubectl apply -f k8s/staging/
+          # or
+          # docker-compose -f docker-compose.staging.yml up -d
+
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [build-backend, build-frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: production
+    steps:
+      - name: Deploy to production
+        run: |
+          echo "Deploying to production..."
+          # Add production deployment commands here
+          # Requires manual approval via environment protection rules
+
+  # ============================================================
+  # Dependency Review (PR only)
+  # ============================================================
+  dependency-review:
+    name: Dependency Review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    steps:
+      - name: Dependency Review
+        uses: actions/dependency-review-action@v4
+        with:
+          config-file: '.github/dependency-review-config.yml'
+          fail-on-severity: high
+
+  # ============================================================
+  # Notify
+  # ============================================================
+  notify:
+    name: Notify Results
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+      - lint-backend
+      - lint-frontend
+      - test-backend
+      - test-frontend
+      - security-sast
+      - security-sca
+      - security-secrets
+      - security-container
+      - security-sbom
+      - dependency-review
+    if: always()
+    steps:
+      - name: Check status
+        run: |
+          FAILED=0
+          for job in lint-backend lint-frontend test-backend test-frontend security-sast security-sca security-secrets security-container security-sbom dependency-review; do
+            RESULT=${{ needs.$job.result }}
+            if [ "$RESULT" == "failure" ]; then
+              echo "::error::$job failed"
+              FAILED=1
+            fi
+          done
+          if [ $FAILED -eq 1 ]; then
+            echo "❌ Some jobs failed"
+            exit 1
+          else
+            echo "✅ All jobs passed"
+          fi

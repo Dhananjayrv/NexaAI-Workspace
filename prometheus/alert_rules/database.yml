@@ -1,0 +1,282 @@
+# ==============================================================================
+# Prometheus Alert Rules - Database Alerts
+# ==============================================================================
+# ==============================================================================
+
+groups:
+  - name: postgresql-health
+    interval: 60s
+    rules:
+      # Database down
+      - alert: PostgreSQLDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "PostgreSQL is down"
+          description: "PostgreSQL instance {{ $labels.instance }} is not responding."
+
+      # Connection pool exhaustion
+      - alert: PostgreSQLConnectionPoolExhausted
+        expr: |
+          (pg_stat_activity_count{state="active"} / pg_settings_max_connections) * 100 > 90
+        for: 5m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "PostgreSQL connection pool near exhaustion"
+          description: "Connection pool usage is above 90% on {{ $labels.instance }}."
+
+      - alert: PostgreSQLHighConnectionUsage
+        expr: |
+          (pg_stat_activity_count{state="active"} / pg_settings_max_connections) * 100 > 75
+        for: 10m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "PostgreSQL high connection usage"
+          description: "Connection pool usage is above 75% on {{ $labels.instance }}."
+
+      # Long running queries
+      - alert: PostgreSQLLongRunningQuery
+        expr: |
+          pg_stat_activity_max_tx_duration_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "PostgreSQL long running transaction"
+          description: "A transaction has been running for more than 5 minutes on {{ $labels.instance }}."
+
+      - alert: PostgreSQLVeryLongRunningQuery
+        expr: |
+          pg_stat_activity_max_tx_duration_seconds > 1800
+        for: 2m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "PostgreSQL very long running transaction"
+          description: "A transaction has been running for more than 30 minutes on {{ $labels.instance }}."
+
+      # Cache hit ratio
+      - alert: PostgreSQLLowCacheHitRatio
+        expr: |
+          (pg_stat_database_blks_hit / (pg_stat_database_blks_hit + pg_stat_database_blks_read)) * 100 < 90
+        for: 15m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "PostgreSQL low cache hit ratio"
+          description: "Cache hit ratio is below 90% on {{ $labels.instance }}."
+
+      # Deadlocks
+      - alert: PostgreSQLDeadlocks
+        expr: |
+          increase(pg_stat_database_deadlocks[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "PostgreSQL deadlock detected"
+          description: "Deadlock detected on {{ $labels.instance }}."
+
+      # Replication lag
+      - alert: PostgreSQLReplicationLag
+        expr: |
+          pg_replication_lag_seconds > 60
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "PostgreSQL replication lag"
+          description: "Replication lag is above 60 seconds on {{ $labels.instance }}."
+
+      - alert: PostgreSQLCriticalReplicationLag
+        expr: |
+          pg_replication_lag_seconds > 300
+        for: 2m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "PostgreSQL critical replication lag"
+          description: "Replication lag is above 5 minutes on {{ $labels.instance }}."
+
+      # Database size
+      - alert: PostgreSQLDatabaseSizeGrowing
+        expr: |
+          increase(pg_database_size_bytes[1h]) > 1073741824  # 1GB/hour
+        for: 30m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "PostgreSQL database growing rapidly"
+          description: "Database size increased by more than 1GB in the last hour on {{ $labels.instance }}."
+
+      # Temp files
+      - alert: PostgreSQLHighTempFileUsage
+        expr: |
+          increase(pg_stat_database_temp_bytes[5m]) > 1073741824  # 1GB/5min
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "PostgreSQL high temporary file usage"
+          description: "High temporary file creation rate on {{ $labels.instance }}."
+
+      # Index bloating
+      - alert: PostgreSQLIndexBloat
+        expr: |
+          pg_stat_user_indexes_idx_scan / pg_stat_user_indexes_idx_tup_read > 100
+        for: 1h
+        labels:
+          severity: info
+          component: database
+        annotations:
+          summary: "PostgreSQL potential index bloat"
+          description: "Index scan ratio suggests potential bloat on {{ $labels.instance }}."
+
+  - name: redis-health
+    interval: 60s
+    rules:
+      # Redis down
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "Redis is down"
+          description: "Redis instance {{ $labels.instance }} is not responding."
+
+      # Memory usage
+      - alert: RedisHighMemoryUsage
+        expr: |
+          (redis_memory_used_bytes / redis_memory_max_bytes) * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "Redis high memory usage"
+          description: "Redis memory usage is above 85% on {{ $labels.instance }}."
+
+      - alert: RedisCriticalMemoryUsage
+        expr: |
+          (redis_memory_used_bytes / redis_memory_max_bytes) * 100 > 95
+        for: 5m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "Redis critical memory usage"
+          description: "Redis memory usage is above 95% on {{ $labels.instance }}."
+
+      # Evictions
+      - alert: RedisHighEvictionRate
+        expr: |
+          increase(redis_evicted_keys_total[5m]) > 1000
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "Redis high eviction rate"
+          description: "Redis is evicting more than 1000 keys per 5 minutes on {{ $labels.instance }}."
+
+      # Connected clients
+      - alert: RedisHighClientConnections
+        expr: |
+          redis_connected_clients > 5000
+        for: 10m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "Redis high client connections"
+          description: "Redis has more than 5000 connected clients on {{ $labels.instance }}."
+
+      # Replication
+      - alert: RedisReplicationBroken
+        expr: |
+          redis_replication_role == "slave" and redis_master_link_status != "up"
+        for: 1m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "Redis replication broken"
+          description: "Redis replica {{ $labels.instance }} has lost connection to master."
+
+  - name: minio-health
+    interval: 60s
+    rules:
+      # MinIO down
+      - alert: MinIODown
+        expr: minio_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "MinIO is down"
+          description: "MinIO instance {{ $labels.instance }} is not responding."
+
+      # Disk usage
+      - alert: MinIOHighDiskUsage
+        expr: |
+          (minio_cluster_usage_total_bytes / minio_cluster_capacity_total_bytes) * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "MinIO high disk usage"
+          description: "MinIO cluster disk usage is above 85%."
+
+      - alert: MinIOCriticalDiskUsage
+        expr: |
+          (minio_cluster_usage_total_bytes / minio_cluster_capacity_total_bytes) * 100 > 95
+        for: 5m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "MinIO critical disk usage"
+          description: "MinIO cluster disk usage is above 95%."
+
+      # Drive offline
+      - alert: MinIODriveOffline
+        expr: |
+          minio_drive_offline_total > 0
+        for: 1m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "MinIO drive offline"
+          description: "One or more MinIO drives are offline."
+
+      # Failed requests
+      - alert: MinIOHighFailedRequests
+        expr: |
+          rate(minio_s3_requests_errors_total[5m]) / rate(minio_s3_requests_total[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "MinIO high failed request rate"
+          description: "MinIO failed request rate is above 5%."
