@@ -10,7 +10,7 @@
 services:
   # Reverse Proxy with Caddy (Local HTTPS via self-signed certs)
   caddy:
-    image: caddy:2.8-alpine
+    image: caddy:2.11-alpine
     container_name: nexaai-caddy-dev
     ports:
       - "80:80"
@@ -68,7 +68,7 @@ services:
 
   # Redis for caching, sessions, and Celery broker
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     container_name: nexaai-redis-dev
     ports:
       - "6379:6379"
